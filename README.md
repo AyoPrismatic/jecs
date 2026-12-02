@@ -1,3 +1,11 @@
+> **AI-improved fork.** This is `ayoprismatic/jecs`, a fork of [Jecs](https://github.com/Ukendio/jecs) by Ukendio.
+> Its changes were made with AI assistance (Claude) and checked against the upstream test suite and an extra contract/fuzz suite (`test/spec.luau`).
+> It is not affiliated with or endorsed by the upstream author. For the original package, use `ukendio/jecs` on Wally.
+>
+> ```toml
+> Jecs = "ayoprismatic/jecs@^1.0.0"
+> ```
+
 Just a stupidly fast Entity Component System
 
 -   [Entity Relationships](https://ajmmertens.medium.com/building-games-in-ecs-with-entity-relationships-657275ba2c6c) as first class citizens

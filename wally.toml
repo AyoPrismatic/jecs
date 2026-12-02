@@ -1,9 +1,11 @@
 [package]
-name = "ukendio/jecs"
-version = "0.11.0"
+name = "ayoprismatic/jecs"
+version = "1.0.0"
+description = "AI-improved fork of Jecs (ukendio/jecs), a stupidly fast Entity Component System. Changes were made with AI assistance; not affiliated with or endorsed by the upstream author."
 registry = "https://github.com/UpliftGames/wally-index"
 realm = "shared"
 license = "MIT"
+authors = ["Ukendio (original Jecs)", "AyoPrismatic (fork, AI-assisted improvements)"]
 include = [
 	"default.project.json",
 	"src",
@@ -12,4 +14,3 @@ include = [
 	"CHANGELOG.md",
 	"LICENSE",
 ]
-exclude = ["src/mirror.luau"]
