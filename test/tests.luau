@@ -3890,4 +3890,115 @@ TEST("archetype_destroy keeps wildcard record sizes in sync", function()
 	end
 end)
 
+TEST("warm set-new and add-tag transitions", function()
+	do CASE "swapped rows keep mixed columns, on_add arguments and cached queries in step"
+		local world = jecs.world()
+		local d = dwi(world)
+		local A = world:component()
+		local Mid = world:component() -- set later, so its column lands between A and B
+		local B = world:component()
+		local Likes = world:component()
+		local Tag = world:entity() -- columnless slot between B and the pair
+		local Added = world:entity()
+		local rel = pair(Likes, world:entity())
+
+		local withMid = world:query(A, B, rel, Mid):cached()
+		local withAdded = world:query(A, B, rel):with(Added):cached()
+		local neither = world:query(A, B, rel):without(Mid, Added):cached()
+
+		local es, mid, added = {}, {}, {}
+		local function valueB(i): number?
+			return if i % 4 == 0 then nil else i * 10
+		end
+
+		for i = 1, 8 do
+			local e = world:entity()
+			es[i] = e
+			world:set(e, A, i)
+			world:add(e, Tag)
+			world:set(e, rel, i * 100)
+			if valueB(i) then
+				world:set(e, B, valueB(i))
+			else
+				world:add(e, B) -- leaves a hole in the B column
+			end
+		end
+
+		local function matches(query, member)
+			local seen = {}
+			for e, a, b, r, m in query do
+				local i = table.find(es, e)
+				CHECK(not seen[e] and member(e))
+				CHECK(a == i and b == valueB(i) and r == i * 100)
+				if query == withMid then
+					CHECK(m == mid[e])
+				end
+				seen[e] = true
+			end
+			for _, e in es do
+				CHECK((seen[e] == true) == member(e))
+			end
+		end
+
+		local function check()
+			for i, e in es do
+				CHECK(d.tbl(e).entities[d.row(e)] == e)
+				CHECK(world:get(e, A) == i and world:get(e, B) == valueB(i) and world:get(e, rel) == i * 100)
+				CHECK(world:get(e, Mid) == mid[e] and world:has(e, Added) == (added[e] == true))
+				CHECK(world:has(e, Tag))
+			end
+			matches(withMid, function(e) return mid[e] ~= nil end)
+			matches(withAdded, function(e) return added[e] == true end)
+			matches(neither, function(e) return mid[e] == nil and not added[e] end)
+		end
+
+		local expectedEntity, expectedId, expectedValue, from
+		local fired = 0
+		local function on_add(e, id, value, oldarchetype)
+			fired += 1
+			CHECK(e == expectedEntity and id == expectedId and value == expectedValue and oldarchetype == from)
+			CHECK(world:has(e, id) and d.tbl(e) ~= from)
+			if id == Mid then
+				CHECK(world:get(e, Mid) == value)
+			end
+		end
+		world:added(Mid, on_add)
+		world:added(Added, on_add)
+		local changes = 0
+		world:changed(Mid, function()
+			changes += 1
+		end)
+
+		-- Alternate destinations from one source, then give each entity the other id.
+		for pass = 1, 2 do
+			for i, e in es do
+				from = d.tbl(e)
+				local row = d.row(e)
+				local last = from.entities[#from.entities]
+				-- Rows 3 and 4 reuse both edges while the source still has a tail to swap.
+				if pass == 1 and (i == 3 or i == 4) then
+					CHECK(last ~= e)
+				end
+				expectedEntity = e
+				expectedId = if (i + pass) % 2 == 0 then Mid else Added
+				expectedValue = if expectedId == Mid then -i else nil
+				fired = 0
+				if expectedId == Mid then
+					world:set(e, Mid, expectedValue)
+					mid[e] = expectedValue
+				else
+					world:add(e, Added)
+					added[e] = true
+				end
+				CHECK(fired == 1)
+				if last ~= e then
+					CHECK(from.entities[row] == last and d.row(last) == row)
+				end
+				check()
+			end
+		end
+		CHECK(changes == 0)
+	end
+end)
+
 return FINISH()
