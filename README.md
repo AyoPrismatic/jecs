@@ -3,7 +3,7 @@
 > It is not affiliated with or endorsed by the upstream author. For the original package, use `ukendio/jecs` on Wally.
 >
 > ```toml
-> Jecs = "ayoprismatic/jecs@^1.0.0"
+> Jecs = "ayoprismatic/jecs@^1.0.1"
 > ```
 
 Just a stupidly fast Entity Component System
