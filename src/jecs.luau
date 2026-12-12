@@ -3462,7 +3462,55 @@ local function world_new(DEBUG: boolean?)
 		local ROOT_ARCHETYPE = ROOT_ARCHETYPE
 		local src_is_root_archetype = src == ROOT_ARCHETYPE
 		if not src_is_root_archetype then
-			inner_entity_move(entity, record, to)
+			-- Inline the hot add path. Keep row swaps and column transfers in sync
+			-- with inner_archetype_move. Hooks above may have changed the source.
+			local from = record.archetype
+			if to == ROOT_ARCHETYPE then
+				inner_entity_move(entity, record, to)
+			else
+				local src_row = record.row
+				local src_entities = from.entities
+				local dst_entities = to.entities
+				local dst_row = #dst_entities + 1
+				dst_entities[dst_row] = entity
+				local s = from :: any
+				local plan
+				if s.move_dst == to then
+					plan = s.move_plan
+				else
+					local plans = s.move_plans
+					plan = plans and plans[to] or archetype_move_plan(from, to)
+					s.move_dst = to
+					s.move_plan = plan
+				end
+				local src_last = #src_entities
+				if src_row ~= src_last then
+					for k = 1, #plan, 2 do
+						local src_column = plan[k]
+						local dst_column = plan[k + 1]
+						if dst_column then
+							dst_column[dst_row] = src_column[src_row]
+						end
+						src_column[src_row] = src_column[src_last]
+						src_column[src_last] = nil
+					end
+					local e2 = src_entities[src_last]
+					src_entities[src_row] = e2
+					entity_index.sparse_array[ECS_ID(e2)].row = src_row
+				else
+					for k = 1, #plan, 2 do
+						local src_column = plan[k]
+						local dst_column = plan[k + 1]
+						if dst_column then
+							dst_column[dst_row] = src_column[src_row]
+						end
+						src_column[src_last] = nil
+					end
+				end
+				src_entities[src_last] = nil
+				record.archetype = to
+				record.row = dst_row
+			end
 		else
 			if #to.types > 0 then
 				new_entity(entity, record, to)
