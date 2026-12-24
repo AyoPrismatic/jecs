@@ -24,7 +24,34 @@ type Id<T=unknown> = jecs.Id<T>
 local entity_visualiser = require("@modules/entity_visualiser")
 local dwi = entity_visualiser.stringify
 
--- FOCUS()
+TEST("range: explicit out-of-range entity does not poison auto-allocator", function()
+	local world = jecs.world()
+	world:range(0, 2000)
+	-- Explicit IDs are an escape hatch: 5000 is outside [0, 2000) but allowed.
+	local explicit = world:entity(5000)
+	CHECK(explicit == 5000)
+	CHECK(world:contains(5000))
+	-- The auto-allocator must keep handing out IDs from inside the range,
+	-- not 5001 (which would trip the "Entity is outside range" assertion).
+	local auto = world:entity()
+	CHECK(auto < 2000)
+	CHECK(world:contains(auto))
+	local auto2 = world:entity()
+	CHECK(auto2 < 2000)
+	CHECK(auto2 ~= auto)
+	-- After an OOB explicit + auto-gen + delete, the next auto-gen must
+	-- recycle the deleted in-range id rather than silently overwriting it
+	-- (which used to leave the dead entity's record aliased to a new id).
+	world:delete(auto)
+	CHECK(not world:contains(auto))
+	local recycled = world:entity()
+	CHECK(ECS_ID(recycled) == ECS_ID(auto))
+	CHECK(ECS_GENERATION(recycled) == ECS_GENERATION(auto) + 1)
+	CHECK(world:contains(recycled))
+	-- The OOB explicit must remain alive and untouched through all of this.
+	CHECK(world:contains(explicit))
+	CHECK(world:contains(auto2))
+end)
 TEST("Stale to_remove", function()
 	local world = jecs.world()
 
@@ -294,6 +321,7 @@ TEST("Ensure archetype edges get cleaned", function()
 
 	world:delete(A)
 
+	CHECK(edges[world.ROOT_ARCHETYPE.id][A] == nil)
 	CHECK(edges[arch_a.id] == nil)
 end)
 
@@ -3169,207 +3197,6 @@ TEST("world:target()", function()
 		end
 
 		CHECK(i == 10)
-	end
-end)
-
-TEST("world:targets()", function()
-	do CASE "should find single relation"
-		local world = jecs.world()
-
-		local Alice = world:entity()
-		local Bob = world:entity()
-		local Likes = world:entity()
-
-		world:add(Alice, jecs.pair(Likes, Bob))
-
-		local i = 0
-		for target in world:targets(Alice, Likes) do
-			i += 1
-			CHECK(target == Bob)
-		end
-		CHECK(i == 1)
-	end
-	do CASE "basic iteration"
-		local world = jecs.world()
-
-		local ROOT = world:entity()
-		local e1 = world:entity()
-		local targets = {}
-
-		for i = 1, 10 do
-			local target = world:entity()
-			targets[i] = target
-			world:add(e1, pair(ROOT, target))
-		end
-
-		local i = 0
-		for target in world:targets(e1, ROOT) do
-			i += 1
-			CHECK(targets[i] == target)
-		end
-
-		CHECK(i == 10)
-	end
-	do CASE "multiple iterations"
-		local world = jecs.world()
-
-		local ROOT = world:entity()
-		local OTHER = world:entity()
-
-		local e = world:entity()
-
-		local root_targets = {}
-		local other_targets = {}
-
-		for i = 1, 5 do
-			local t = world:entity()
-			root_targets[i] = t
-			world:add(e, pair(ROOT, t))
-		end
-
-		for i = 1, 3 do
-			local t = world:entity()
-			other_targets[i] = t
-			world:add(e, pair(OTHER, t))
-		end
-
-		local i = 0
-		for target in world:targets(e, ROOT) do
-			i += 1
-			CHECK(root_targets[i] == target)
-		end
-		CHECK(i == 5)
-
-		local j = 0
-		for target in world:targets(e, OTHER) do
-			j += 1
-			CHECK(other_targets[j] == target)
-		end
-		CHECK(j == 3)
-	end
-	do CASE "empty iterator"
-		local world = jecs.world()
-
-		local ROOT = world:entity()
-		local OTHER = world:entity()
-
-		local e = world:entity()
-
-		world:add(e, pair(ROOT, world:entity()))
-
-		local count = 0
-		for _ in world:targets(e, OTHER) do
-			count += 1
-		end
-
-		CHECK(count == 0)
-	end
-	do CASE "should ignore deleted targets"
-		local world = jecs.world()
-
-		local ROOT = world:entity()
-		local e = world:entity()
-
-		local alive = {}
-		local dead = {}
-
-		for i = 1, 3 do
-			local t = world:entity()
-			alive[#alive + 1] = t
-			world:add(e, pair(ROOT, t))
-		end
-
-		for i = 1, 2 do
-			local t = world:entity()
-			dead[#dead + 1] = t
-			world:add(e, pair(ROOT, t))
-			world:delete(t)
-		end
-
-		local count = 0
-		for t in world:targets(e, ROOT) do
-			count += 1
-			CHECK(t ~= nil)
-		end
-
-		CHECK(count == #alive)
-	end
-	do CASE "should properly handle rapid add/remove calls"
-		local world = jecs.world()
-
-		local ROOT = world:entity()
-		local e = world:entity()
-
-		local alive = {}
-		local all_targets = {} :: {Entity}
-
-		for i = 1, 100 do
-			local t = world:entity()
-			all_targets[#all_targets + 1] = t
-
-			world:add(e, jecs.pair(ROOT, t))
-			alive[t] = true
-		end
-
-		for i = 1, 500 do
-			local t: Entity
-			while t == nil do
-				t = all_targets[math.random(#all_targets)]
-			end
-
-			if math.random() < 0.5 then
-				world:remove(e, jecs.pair(ROOT, t))
-				alive[t] = nil
-			else
-				world:add(e, jecs.pair(ROOT, t))
-				alive[t] = true
-			end
-		end
-
-		local entity_index = world.entity_index
-		local function entity_index_check_alive(entity)
-			local r = entity_index.sparse_array[ECS_ID(entity)]
-
-			if not r or r.dense == 0 then
-				return false
-			end
-
-			local dense = r.dense
-			if dense > entity_index.alive_count then
-				return false
-			end
-			return entity_index.dense_array[dense] ~= nil
-
-		end
-
-		for i=1, 10 do
-			local seen = {}
-			for t in world:targets(e, ROOT) do
-				CHECK(entity_index_check_alive(t))
-				CHECK(entity_index_check_alive(jecs.pair(ROOT, t)))
-
-				CHECK(alive[t] == true)
-
-				CHECK(seen[t] == nil)
-				seen[t] = true
-			end
-
-			for t, _ in pairs(alive) do
-				CHECK(seen[t] == true)
-			end
-
-			for j = 1, #all_targets do
-				local t = all_targets[j]
-
-				if math.random() < 0.5 then
-					world:remove(e, jecs.pair(ROOT, t))
-					alive[t] = nil
-				else
-					world:add(e, jecs.pair(ROOT, t))
-					alive[t] = true
-				end
-			end
-		end
 	end
 end)
 

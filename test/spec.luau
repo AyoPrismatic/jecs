@@ -23,6 +23,16 @@ type Entity<T = any> = jecs.Entity<T>
 
 -- Helpers ---------------------------------------------------------------------
 
+-- world:targets() was removed upstream; walk world:target() indices instead.
+local function targets_of_entity(world: any, entity: any, relation: any): () -> any
+	local index = 0
+	return function(): any
+		local target = world:target(entity, relation, index)
+		index += 1
+		return target
+	end
+end
+
 local function collect(iter: any): { any }
 	local out = {}
 	for v in iter do
@@ -827,8 +837,8 @@ TEST("relationships", function()
 			world:add(e, pair(Likes, t))
 			table.insert(expected, t)
 		end
-		CHECK(same_set(collect(world:targets(e, Likes)), expected))
-		CHECK(#collect(world:targets(world:entity(), Likes)) == 0)
+		CHECK(same_set(collect(targets_of_entity(world, e, Likes)), expected))
+		CHECK(#collect(targets_of_entity(world, world:entity(), Likes)) == 0)
 	end
 
 	CASE("targets() returns the alive generation of a recycled target")
@@ -838,7 +848,7 @@ TEST("relationships", function()
 		local e = world:entity()
 		local t = world:entity()
 		world:add(e, pair(Likes, t))
-		local got = collect(world:targets(e, Likes))
+		local got = collect(targets_of_entity(world, e, Likes))
 		CHECK(#got == 1 and got[1] == t)
 	end
 
@@ -888,7 +898,7 @@ TEST("relationships", function()
 		world:set(e, pair(Wields, axe), "axe")
 		CHECK(not world:has(e, pair(Wields, sword)))
 		CHECK(world:get(e, pair(Wields, axe)) == "axe")
-		CHECK(#collect(world:targets(e, Wields)) == 1)
+		CHECK(#collect(targets_of_entity(world, e, Wields)) == 1)
 	end
 
 	-- An exclusive swap edge had no reverse edge, so destroying its destination
@@ -2031,7 +2041,7 @@ TEST("bulk_insert / bulk_remove", function()
 		jecs.bulk_insert(world, e, { pair(ChildOf, b) }, {})
 		CHECK(world:parent(e) == b)
 		CHECK(not world:has(e, pair(ChildOf, a)))
-		CHECK(#collect(world:targets(e, ChildOf)) == 1)
+		CHECK(#collect(targets_of_entity(world, e, ChildOf)) == 1)
 
 		local e2 = world:entity()
 		world:add(e2, pair(R, a))
@@ -2044,7 +2054,7 @@ TEST("bulk_insert / bulk_remove", function()
 		local e3 = world:entity()
 		jecs.bulk_insert(world, e3, { pair(R, a), A, pair(R, c) }, { nil :: any, 1, nil :: any })
 		CHECK(world:target(e3, R) == c)
-		CHECK(#collect(world:targets(e3, R)) == 1)
+		CHECK(#collect(targets_of_entity(world, e3, R)) == 1)
 		CHECK(world:get(e3, A) == 1)
 
 		-- also for a relation no archetype uses yet (found by the fuzz test)
@@ -2053,7 +2063,7 @@ TEST("bulk_insert / bulk_remove", function()
 		local e4 = world:entity()
 		jecs.bulk_insert(world, e4, { pair(Fresh, a), pair(Fresh, b) }, {})
 		CHECK(world:target(e4, Fresh) == b)
-		CHECK(#collect(world:targets(e4, Fresh)) == 1)
+		CHECK(#collect(targets_of_entity(world, e4, Fresh)) == 1)
 	end
 
 	CASE("bulk_remove with a repeated id removes it once and keeps the rest")
@@ -2196,7 +2206,7 @@ TEST("bulk_insert / bulk_remove", function()
 			local e = world:entity()
 			world:add(e, pair(R, a))
 			jecs.bulk_insert(world, e, ids, {})
-			CHECK(world:target(e, R) == b and #collect(world:targets(e, R)) == 1)
+			CHECK(world:target(e, R) == b and #collect(targets_of_entity(world, e, R)) == 1)
 		end
 		CHECK(removed == 3)
 	end
@@ -2491,7 +2501,7 @@ TEST("model-based fuzz", function()
 				if world:has(e, Tag) ~= (m[Tag] ~= nil) then
 					return false, `step {step}: tag mismatch on {e}`
 				end
-				if not same_set(collect(world:targets(e, Likes)), targets_of(m, Likes)) then
+				if not same_set(collect(targets_of_entity(world, e, Likes)), targets_of(m, Likes)) then
 					return false, `step {step}: Likes targets mismatch on {e}`
 				end
 				local owns = targets_of(m, Owns)

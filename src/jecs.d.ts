@@ -156,14 +156,6 @@ export class World {
 	target(entity: Entity, relation: Entity, index?: number): Entity | undefined;
 
 	/**
-	 * Gets an iterator for all targets of a relationship.
-	 * Returns an empty iterator if no matches are found.
-	 * @param entity The entity using a relationship pair.
-	 * @param relation The "relationship" component/tag
-	 */
-	targets(entity: Entity, relation: Entity): IterFn<[]>
-
-	/**
 	 * Deletes an entity (and its components/relationships) from the world entirely.
 	 * @param entity The entity to delete.
 	 */
@@ -193,8 +185,10 @@ export class World {
 	set<E extends Id<unknown>>(entity: Entity, component: E, value: InferComponent<E>): void;
 
 	/**
-	 * Cleans up the world by removing empty archetypes and rebuilding the archetype collections.
-	 * This helps maintain memory efficiency by removing unused archetype definitions.
+	 * Removes empty archetypes and stale component-cache entries, and rebuilds the archetype collections.
+	 * Call only after all iteration and other operations on this world have finished, such as between frames.
+	 * Never call from world hooks, observers, or other world callbacks, or resume an active iterator across cleanup.
+	 * This precondition is not checked at runtime; cleanup is not reentrant.
 	 */
 	cleanup(): void;
 
@@ -356,6 +350,8 @@ export declare const Delete: Tag;
 export declare const Remove: Tag;
 export declare const Name: Entity<string>;
 export declare const Exclusive: Tag;
+export declare const IsA: Tag;
+export declare const DontFragment: Tag;
 export declare const Rest: Entity;
 
 export type ComponentRecord = {
