@@ -7217,6 +7217,15 @@ local function world_new(DEBUG: boolean?)
 					end
 				end
 			else
+				if df_enabled then
+					-- a DontFragment id never has an edge, so settle it before looking one up
+					idr = component_index[id]
+					if idr and idr.sparse then
+						dont_fragment_insert(world, record, entity, id, idr, data, true)
+						return
+					end
+				end
+
 				local edges = archetype_edges
 				local edge = edges[src.id]
 
@@ -7321,6 +7330,31 @@ local function world_new(DEBUG: boolean?)
 				end
 			end
 		else
+			if df_enabled then
+				-- as in world_set; a tag without OnAdd is written straight into its pool
+				idr = component_index[id]
+				local sparse = if idr then idr.sparse else nil
+				if sparse then
+					if not idr.on_add then
+						local key = ECS_ENTITY_T_LO(entity)
+						local map_max = sparse.map_max
+						if key <= map_max and buffer.readu32(sparse.map, key * 4) ~= 0 then
+							return
+						end
+						local n = sparse.size + 1
+						if n <= sparse.capacity and key <= map_max then
+							buffer.writeu32(sparse.map, key * 4, n)
+							buffer.writef64(sparse.entities, (n - 1) * 8, entity)
+							sparse.size = n
+							record.df = true
+							return
+						end
+					end
+					dont_fragment_add(world, record, entity, id, idr)
+					return
+				end
+			end
+
 			local edges = archetype_edges
 			local edge = edges[src.id]
 
@@ -7611,15 +7645,30 @@ local function world_new(DEBUG: boolean?)
 
 		local columns_map = archetype.columns_map
 
-		if df_enabled then
-			return world_has_sparse(world, entity, columns_map, a, b, c, d, e)
-		end
-
-		return columns_map[a] ~= nil and
+		if columns_map[a] ~= nil and
 			(b == nil or columns_map[b] ~= nil) and
 			(c == nil or columns_map[c] ~= nil) and
 			(d == nil or columns_map[d] ~= nil) and
 			(e == nil or error("args exceeded"))
+		then
+			return true
+		end
+		-- only a miss can still be a DontFragment component
+		if df_enabled then
+			if b == nil then
+				local idr = component_index[a]
+				if not idr then
+					return false
+				end
+				local sparse = idr.sparse
+				if sparse then
+					local key = ECS_ENTITY_T_LO(entity)
+					return key <= sparse.map_max and buffer.readu32(sparse.map, key * 4) ~= 0
+				end
+			end
+			return world_has_sparse(world, entity, columns_map, a, b, c, d, e)
+		end
+		return false
 	end
 
 	local function world_target(world: world, entity: i53, relation: i53, index: number?): i53?
