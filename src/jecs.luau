@@ -233,6 +233,8 @@ type world = {
 	ROOT_ARCHETYPE: archetype,
 
 	df_enabled: boolean,
+	-- mirrors df_enabled into an upvalue of world_new (see world_get)
+	on_df_enabled: () -> (),
 	df_records: Map<i53, componentrecord>,
 
 	max_component_id: number,
@@ -771,35 +773,41 @@ local function ecs_pair_second(world: world, e: i53)
 	return ecs_get_alive(world, obj)
 end
 
-local function query_match(query: query, archetype: archetype)
+-- query_match for a query with DontFragment terms: those live in pools, so they are
+-- not matched against the archetype's columns.
+local function query_match_df(query: query, archetype: archetype)
 	local columns_map = archetype.columns_map
-	local with = query.filter_with
+	local component_index = query.world.component_index
+	for _, id in query.filter_with do
+		local map = component_index[id]
+		if map and map.sparse then
+			continue
+		end
+		if not columns_map[id] then
+			return false
+		end
+	end
 	local without = query.filter_without
-
-	if query.df then
-		local component_index = query.world.component_index
-		for _, id in with do
+	if without then
+		for _, id in without do
 			local map = component_index[id]
 			if map and map.sparse then
 				continue
 			end
-			if not columns_map[id] then
+			if columns_map[id] then
 				return false
 			end
 		end
-		if without then
-			for _, id in without do
-				local map = component_index[id]
-				if map and map.sparse then
-					continue
-				end
-				if columns_map[id] then
-					return false
-				end
-			end
-		end
-		return true
 	end
+	return true
+end
+
+-- query_match without DontFragment terms. Small enough to be inlined where
+-- archetypes are created and destroyed.
+local function query_match_columns(query: query, archetype: archetype)
+	local columns_map = archetype.columns_map
+	local with = query.filter_with
+	local without = query.filter_without
 
 	for _, id in with do
 		if not columns_map[id] then
@@ -816,6 +824,13 @@ local function query_match(query: query, archetype: archetype)
 	end
 
 	return true
+end
+
+local function query_match(query: query, archetype: archetype)
+	if query.df then
+		return query_match_df(query, archetype)
+	end
+	return query_match_columns(query, archetype)
 end
 
 local function find_observers(world: world, event: i53, component: i53): { observer }?
@@ -1194,7 +1209,41 @@ local function pool_erase(pool: pool, e: i53)
 	pool.size = n - 1
 end
 
-local function id_record_create(world: world, component_index: Map<i53, componentrecord>, id: i53): componentrecord
+local id_record_create
+
+-- Gives the record of a DontFragment id its pool and links it to the wildcard records.
+-- Separate from id_record_create to keep that function small for every other id.
+local function id_record_setup_sparse(world: world, component_index: Map<i53, componentrecord>,
+	idr: componentrecord, id: i53, is_exclusive: boolean)
+	local is_pair = ECS_IS_PAIR(id :: number)
+	local sparse = pool_create()
+	if is_pair and ECS_PAIR_SECOND(id :: number) == EcsWildcard then
+		sparse.wc = true
+		if is_exclusive then
+			sparse.exclusive = true
+		end
+	end
+	idr.sparse = sparse
+	world.df_enabled = true
+	world.on_df_enabled()
+	if is_pair and ECS_PAIR_SECOND(id :: number) ~= EcsWildcard then
+		local t = ECS_PAIR(EcsWildcard, ECS_PAIR_SECOND(id :: number))
+		local idr_t = component_index[t]
+		if not idr_t then
+			idr_t = id_record_create(world, component_index, t)
+		end
+		local df_pairs = idr_t.dont_fragment_pairs
+		if df_pairs then
+			df_pairs[id] = idr
+		else
+			idr_t.dont_fragment_pairs = { [id] = idr }
+		end
+	else
+		world.df_records[id] = idr
+	end
+end
+
+function id_record_create(world: world, component_index: Map<i53, componentrecord>, id: i53): componentrecord
 	local entity_index = world.entity_index
 	local flags = ECS_ID_MASK
 	local relation = id
@@ -1236,10 +1285,13 @@ local function id_record_create(world: world, component_index: Map<i53, componen
 		is_tag = not WORLD_HAS(world, target, EcsComponent)
 	end
 
-	local is_dont_fragment = WORLD_HAS(world, relation, EcsDontFragment)
+	-- An id can only have a trait that has been used as an id itself, which gave it a
+	-- component record. Without one, skip the checks for that trait.
+	local is_dont_fragment = component_index[EcsDontFragment] ~= nil
+		and WORLD_HAS(world, relation, EcsDontFragment)
 
 	local has_bases = false
-	if not is_pair then
+	if not is_pair and component_index[ECS_PAIR_ISA_WILDCARD] ~= nil then
 		local r_component = entity_index_try_get_any(entity_index, id)
 		if r_component then
 			local component_archetype = r_component.archetype
@@ -1260,17 +1312,13 @@ local function id_record_create(world: world, component_index: Map<i53, componen
 	)
 
 	if is_pair then
+		-- relation and target were asserted alive above, so their records exist
+		local sparse_array = entity_index.sparse_array
 		if relation ~= EcsWildcard then
-			local r_rel = entity_index_try_get_any(entity_index, relation :: number)
-			if r_rel then
-				r_rel.cr = true
-			end
+			sparse_array[ECS_ID(relation :: number)].cr = true
 		end
 		if target ~= EcsWildcard then
-			local r_tgt = entity_index_try_get_any(entity_index, target :: number)
-			if r_tgt then
-				r_tgt.cr = true
-			end
+			sparse_array[ECS_ID(target :: number)].cr = true
 		end
 	else
 		local r_id = entity_index.sparse_array[ECS_ID(id :: number)]
@@ -1310,30 +1358,7 @@ local function id_record_create(world: world, component_index: Map<i53, componen
 	end
 
 	if is_dont_fragment then
-		local sparse = pool_create()
-		if is_pair and ECS_PAIR_SECOND(id :: number) == EcsWildcard then
-			sparse.wc = true
-			if is_exclusive then
-				sparse.exclusive = true
-			end
-		end
-		idr.sparse = sparse
-		world.df_enabled = true
-		if is_pair and ECS_PAIR_SECOND(id :: number) ~= EcsWildcard then
-			local t = ECS_PAIR(EcsWildcard, ECS_PAIR_SECOND(id :: number))
-			local idr_t = component_index[t]
-			if not idr_t then
-				idr_t = id_record_create(world, component_index, t)
-			end
-			local df_pairs = idr_t.dont_fragment_pairs
-			if df_pairs then
-				df_pairs[id] = idr
-			else
-				idr_t.dont_fragment_pairs = { [id] = idr }
-			end
-		else
-			world.df_records[id] = idr
-		end
+		id_record_setup_sparse(world, component_index, idr, id, is_exclusive)
 	end
 
 	return idr
@@ -1406,6 +1431,30 @@ local function dont_fragment_insert(world: world, record: record, entity: i53, i
 	if on_add then
 		on_add(entity, id, value, record.archetype)
 	end
+end
+
+-- world:add of a DontFragment component (not a pair). Kept out of world:add so that
+-- the sparse path does not grow the hot function.
+local function dont_fragment_add(world: world, record: record, entity: i53, id: i53, idr: componentrecord)
+	local sparse = idr.sparse :: pool
+	if idr.on_add then
+		dont_fragment_insert(world, record, entity, id, idr, nil, false)
+		return
+	end
+	local key = ECS_ENTITY_T_LO(entity)
+	local map_max = sparse.map_max
+	if key <= map_max and buffer.readu32(sparse.map, key * 4) ~= 0 then
+		return
+	end
+	local n = sparse.size + 1
+	if n > sparse.capacity or key > map_max then
+		pool_insert(sparse, entity, nil)
+	else
+		buffer.writeu32(sparse.map, key * 4, n)
+		buffer.writef64(sparse.entities, (n - 1) * 8, entity)
+		sparse.size = n
+	end
+	record.df = true
 end
 
 local function dont_fragment_remove(world: world, entity: i53, id: i53, idr: componentrecord)
@@ -1596,6 +1645,32 @@ local function archetype_register_inherited(world: world, archetype: archetype, 
 	end
 end
 
+-- For an archetype holding components with (IsA, Base) traits: adds aliases for the base
+-- columns to columns_map and records which columns the archetype owns itself.
+local function archetype_alias_bases(world: world, archetype: archetype)
+	local component_index = world.component_index
+	local columns = archetype.columns
+	local columns_map = archetype.columns_map
+	local read_map = table.clone(columns_map)
+	archetype.columns_map = read_map
+	for i, component_id in archetype.types do
+		if not ECS_IS_PAIR(component_id) then
+			local idr = component_index[component_id]
+
+			if bit32.btest(idr.flags, ECS_ID_HAS_BASES) then
+				archetype_register_inherited(world, archetype, i, columns[i], component_id)
+			end
+		end
+	end
+	local owned = table.clone(read_map)
+	for id in read_map do
+		if columns_map[id] == nil then
+			owned[id] = nil
+		end
+	end
+	archetype.owned_columns_map = owned
+end
+
 local function archetype_create(world: world, id_types: { i53 }, ty, prev: i53?): archetype
 	local archetype_id = (world.max_archetype_id :: number) + 1
 	world.max_archetype_id = archetype_id
@@ -1606,15 +1681,19 @@ local function archetype_create(world: world, id_types: { i53 }, ty, prev: i53?)
 
 	local columns_map: { [i53]: Column } = {}
 
+	-- Field order matters. owned_columns_map hashes to the same slot as columns_map, and
+	-- declared last it lands below it. Luau resizes a table by re-inserting from the
+	-- highest slot down, so columns_map keeps its own slot in resized and unresized
+	-- tables alike, which the hot paths rely on for Luau's per-instruction slot cache.
 	local archetype: archetype = {
 		columns = columns,
 		columns_map = columns_map,
-		owned_columns_map = columns_map,
 		entities = {},
 		id = archetype_id,
 		type = ty,
 		types = id_types,
-		idrs = idrs
+		idrs = idrs,
+		owned_columns_map = columns_map
 	}
 
 	local all_flags = 0
@@ -1656,25 +1735,7 @@ local function archetype_create(world: world, id_types: { i53 }, ty, prev: i53?)
 	end
 
 	if bit32.btest(all_flags, ECS_ID_HAS_BASES) then
-		local component_index = world.component_index
-		local read_map = table.clone(columns_map)
-		archetype.columns_map = read_map
-		for i, component_id in id_types do
-			if not ECS_IS_PAIR(component_id) then
-				local idr = component_index[component_id]
-
-				if bit32.btest(idr.flags, ECS_ID_HAS_BASES) then
-					archetype_register_inherited(world, archetype, i, columns[i], component_id)
-				end
-			end
-		end
-		local owned = table.clone(read_map)
-		for id in read_map do
-			if columns_map[id] == nil then
-				owned[id] = nil
-			end
-		end
-		archetype.owned_columns_map = owned
+		archetype_alias_bases(world, archetype)
 	end
 
 	world.archetype_index[ty] = archetype
@@ -1688,7 +1749,14 @@ local function archetype_create(world: world, id_types: { i53 }, ty, prev: i53?)
 		end
 
 		for _, observer in observer_list do
-			if query_match(observer.query, archetype) then
+			local query = observer.query
+			local matches
+			if query.df then
+				matches = query_match_df(query, archetype)
+			else
+				matches = query_match_columns(query, archetype)
+			end
+			if matches then
 				observer.callback(archetype::any)
 			end
 		end
@@ -1926,7 +1994,10 @@ local function archetype_destroy(world: world, archetype: archetype)
 			end
 		end
 		-- Sparse storage can keep a record alive without any archetypes.
-		if size == 0 and not idr.sparse and (not idr.dont_fragment_pairs or next(idr.dont_fragment_pairs) == nil) then
+		-- only a world with DontFragment ids has pools, so only there read the absent fields
+		if size == 0 and (not world.df_enabled
+			or (not idr.sparse and (not idr.dont_fragment_pairs or next(idr.dont_fragment_pairs) == nil)))
+		then
 			component_index[id] = nil :: any
 			if ECS_IS_PAIR(id) and not ECS_ID_IS_WILDCARD(id) then
 				local wildcard = component_index[ECS_PAIR(ECS_PAIR_FIRST(id), EcsWildcard)]
@@ -1940,7 +2011,14 @@ local function archetype_destroy(world: world, archetype: archetype)
 			continue
 		end
 		for _, observer in observer_list do
-			if query_match(observer.query, archetype) then
+			local query = observer.query
+			local matches
+			if query.df then
+				matches = query_match_df(query, archetype)
+			else
+				matches = query_match_columns(query, archetype)
+			end
+			if matches then
 				observer.callback(archetype::any)
 			end
 		end
@@ -1950,11 +2028,12 @@ end
 local function NOOP()
 end
 
-local function query_archetypes(query: query, override: boolean?)
-	local compatible_archetypes = query.compatible_archetypes
-	if not compatible_archetypes or override then
+-- Matching for a world with DontFragment ids: a term can then live in a pool instead of
+-- (or as well as) the archetype columns, so every term has to be classified.
+local function query_archetypes_df(query: query)
 		local world = query.world
 		local archetypes = world.archetypes
+		local compatible_archetypes: { archetype }
 
 		local component_index = world.component_index
 
@@ -1968,12 +2047,6 @@ local function query_archetypes(query: query, override: boolean?)
 		for _, id in with do
 			local map = component_index[id]
 			if not map then
-				if not df_enabled then
-					-- no archetype has this id, so nothing can match
-					compatible_archetypes = {} :: { archetype }
-					query.compatible_archetypes = compatible_archetypes
-					return compatible_archetypes
-				end
 				has_recordless = true
 				continue
 			end
@@ -2124,8 +2197,89 @@ local function query_archetypes(query: query, override: boolean?)
 			n_compatible += 1
 			compatible_archetypes[n_compatible] = archetype
 		end
+		return compatible_archetypes
+end
+
+-- returns the matching archetypes and, in a world with DontFragment ids, query.df
+local function query_resolve(query: query, override: boolean?): ({ archetype }, ...boolean?)
+	local compatible_archetypes: { archetype } = query.compatible_archetypes :: any
+	if not compatible_archetypes or override then
+		local world = query.world
+		if world.df_enabled then
+			return query_archetypes_df(query), query.df
+		end
+
+		-- No id in this world is DontFragment (df_enabled never goes back to false), so
+		-- terms need no classifying: they are matched on archetype columns alone.
+		local archetypes = world.archetypes
+
+		local component_index = world.component_index
+
+		local idr: componentrecord?
+		local with = query.filter_with
+		for _, id in with do
+			local map = component_index[id]
+			if not map then
+				-- no archetype has this id, so nothing can match
+				compatible_archetypes = {} :: { archetype }
+				query.compatible_archetypes = compatible_archetypes
+				return compatible_archetypes
+			end
+
+			if idr == nil or (map.size :: number) < (idr.size :: number) then
+				idr = map
+			end
+		end
+
+		compatible_archetypes = table.create(if idr then idr.size else 0) :: { archetype }
+		query.compatible_archetypes = compatible_archetypes
+		if idr == nil then
+			return compatible_archetypes
+		end
+
+		local without = query.filter_without
+		local count = 0
+
+		for _, archetype_id in idr.cache do
+			local archetype = archetypes[archetype_id]
+			if archetype == nil then
+				continue
+			end
+			local columns_map = archetype.columns_map
+			local skip = false
+			for _, component in with do
+				if not columns_map[component] then
+					skip = true
+					break
+				end
+			end
+			if skip then
+				continue
+			end
+			if without then
+				for _, component in without do
+					if columns_map[component] then
+						skip = true
+						break
+					end
+				end
+			end
+
+			if skip then
+				continue
+			end
+
+			count += 1
+			compatible_archetypes[count] = archetype
+		end
+	elseif query.world.df_enabled then
+		return compatible_archetypes, query.df
 	end
 	return compatible_archetypes
+end
+
+local function query_archetypes(query: query, override: boolean?)
+	return (query_resolve(query, override))
 end
 
 local function query_with(query: query, ...: i53)
@@ -4958,11 +5112,11 @@ end
 local function query_iter_init(query: QueryInner): () -> (number, ...any)
 	local world_query_iter_next
 
-	local compatible_archetypes_u = query_archetypes(query::any) :: { Archetype }
-	-- df is only ever set in a world with DontFragment ids. Test that first: reading the
-	-- absent query.df on a plain query walks the Query metatable.
-	local q = query :: any
-	if q.world.df_enabled and q.df then
+	local resolved, is_df = query_resolve(query::any)
+	local compatible_archetypes_u = (resolved :: any) :: { Archetype }
+	-- query_resolve hands df back so that a plain query does not read the absent query.df,
+	-- which would walk the Query metatable
+	if is_df then
 		return query_iter_df_init(query :: any) :: any
 	end
 	local last_archetype_u = 1
@@ -5669,6 +5823,10 @@ local function query_cached(query: query)
 	if query.df then
 		return query_cached_df(query)
 	end
+	-- declared here so that reading them on archetype create/destroy finds the key
+	local fields = query :: any
+	fields.df = false
+	fields.sorted = fields.sorted or false
 	local archetypes_map = {}
 	query.archetypes_map = archetypes_map
 
@@ -6815,6 +6973,10 @@ local function world_new(DEBUG: boolean?)
 
 	local max_component_id = ecs_max_component_id
 
+	-- world.df_enabled as an upvalue, so that get/has on a world without DontFragment ids
+	-- pay no table read for the feature
+	local df_enabled = false
+
 	local world = {
 		archetype_edges = archetype_edges,
 		exclusive_back_edges = exclusive_back_edges,
@@ -6824,6 +6986,9 @@ local function world_new(DEBUG: boolean?)
 		ROOT_ARCHETYPE = nil :: any,
 
 		df_enabled = false,
+		on_df_enabled = function()
+			df_enabled = true
+		end,
 		df_records = {} :: Map<i53, componentrecord>,
 
 		archetypes = archetypes,
@@ -6834,12 +6999,19 @@ local function world_new(DEBUG: boolean?)
 		observable = observable,
 		signals = signals,
 
-		debug = DEBUG,
+		-- false, not nil: an absent key is a slow read in jecs.bulk_insert
+		debug = DEBUG or false,
 		magic = JECS_MAGIC_NUMBER,
 	} :: world
 
 	local ROOT_ARCHETYPE = archetype_create(world, {}, "")
 	world.ROOT_ARCHETYPE = ROOT_ARCHETYPE
+	-- The root archetype is never a move source: give it the fields an archetype that
+	-- has moved entities gains, in the same order, so that world:add/set see one layout.
+	local root_fields = ROOT_ARCHETYPE :: any
+	root_fields.move_plans = setmetatable({}, { __mode = "k" })
+	root_fields.move_dst = false
+	root_fields.move_plan = false
 
 	local function entity_index_try_get_any(entity: i53): record?
 		local r = eindex_sparse_array[ECS_ENTITY_T_LO(entity)]
@@ -6959,6 +7131,20 @@ local function world_new(DEBUG: boolean?)
 		return to
 	end
 
+	-- First time `src` gains the non-pair `id`: links the graph edge. Returns no archetype
+	-- for a DontFragment id, which never moves the entity. Kept out of world:add/set so that
+	-- this cold path does not weigh on their hot one.
+	local function traverse_add_component(src: archetype, id: i53): (archetype, componentrecord)
+		local idr = component_index[id] or id_record_ensure(world, id)
+		if bit32.btest(idr.flags, ECS_ID_DONT_FRAGMENT) then
+			return nil :: any, idr
+		end
+		local to = find_archetype_with(world, id, src)
+		archetype_edges[src.id][id] = to
+		archetype_edges[to.id][id] = src
+		return to, idr
+	end
+
 	local function world_set(world: world, entity: i53, id: i53, data): ()
 		local record = entity_index_try_get_unsafe(entity)
 		if not record then
@@ -7038,14 +7224,11 @@ local function world_new(DEBUG: boolean?)
 				-- DontFragment check.
 				to = edge[id]
 				if not to then
-					idr = component_index[id] or id_record_ensure(world, id)
-					if bit32.btest(idr.flags, ECS_ID_DONT_FRAGMENT) then
+					to, idr = traverse_add_component(src, id)
+					if not to then
 						dont_fragment_insert(world, record, entity, id, idr, data, true)
 						return
 					end
-					to = find_archetype_with(world, id, src)
-					edge[id] = to
-					edges[to.id][id] = src
 				else
 					idr = component_index[id]
 				end
@@ -7144,32 +7327,11 @@ local function world_new(DEBUG: boolean?)
 			-- Edge first, as in world_set.
 			to = edge[id]
 			if not to then
-				idr = component_index[id] or id_record_ensure(world, id)
-				if bit32.btest(idr.flags, ECS_ID_DONT_FRAGMENT) then
-					local sparse = idr.sparse :: pool
-					if idr.on_add then
-						dont_fragment_insert(world, record, entity, id, idr, nil, false)
-						return
-					end
-					local key = ECS_ENTITY_T_LO(entity)
-					local map_max = sparse.map_max
-					if key <= map_max and buffer.readu32(sparse.map, key * 4) ~= 0 then
-						return
-					end
-					local n = sparse.size + 1
-					if n > sparse.capacity or key > map_max then
-						pool_insert(sparse, entity, nil)
-					else
-						buffer.writeu32(sparse.map, key * 4, n)
-						buffer.writef64(sparse.entities, (n - 1) * 8, entity)
-						sparse.size = n
-					end
-					record.df = true
+				to, idr = traverse_add_component(src, id)
+				if not to then
+					dont_fragment_add(world, record, entity, id, idr)
 					return
 				end
-				to = find_archetype_with(world, id, src)
-				edge[id] = to
-				edges[to.id][id] = src
 			else
 				idr = component_index[id]
 			end
@@ -7275,10 +7437,23 @@ local function world_new(DEBUG: boolean?)
 		return v
 	end
 
+	local function fetch_any(id: i53, entity: i53, record: record, columns_map: { [i53]: Column }, row: number): any
+		local column = columns_map[id]
+		if column then
+			return column[row]
+		end
+		-- record.df is only set in a world with DontFragment ids
+		if df_enabled and record.df then
+			return fetch_sparse(id, entity)
+		end
+		return nil
+	end
+
 	local function world_get(world: world, entity: i53,
 		a: i53, b: i53?, c: i53?, d: i53?, e: i53?): ...any
-		local record = entity_index_try_get_unsafe(entity)
-		if not record then
+		-- entity_index_try_get_unsafe written out: the inliner leaves moves and jumps behind
+		local record = eindex_sparse_array[ECS_ENTITY_T_LO(entity)]
+		if not record or eindex_dense_array[record.dense] ~= entity then
 			return nil
 		end
 
@@ -7287,28 +7462,16 @@ local function world_new(DEBUG: boolean?)
 		local columns_map = archetype.columns_map
 		local row = record.row
 
-		local col1 = columns_map[a]
-		local va = if col1 then col1[row] elseif record.df then fetch_sparse(a, entity) else nil
+		local va = fetch_any(a, entity, record, columns_map, row)
 
 		if not b then
 			return va
 		elseif not c then
-			local col2 = columns_map[b]
-			return va, if col2 then col2[row] elseif record.df then fetch_sparse(b, entity) else nil
+			return va, fetch_any(b, entity, record, columns_map, row)
 		elseif not d then
-			local col2 = columns_map[b]
-			local col3 = columns_map[c]
-			return va,
-				if col2 then col2[row] elseif record.df then fetch_sparse(b, entity) else nil,
-				if col3 then col3[row] elseif record.df then fetch_sparse(c, entity) else nil
+			return va, fetch_any(b, entity, record, columns_map, row), fetch_any(c, entity, record, columns_map, row)
 		elseif not e then
-			local col2 = columns_map[b]
-			local col3 = columns_map[c]
-			local col4 = columns_map[d]
-			return va,
-				if col2 then col2[row] elseif record.df then fetch_sparse(b, entity) else nil,
-				if col3 then col3[row] elseif record.df then fetch_sparse(c, entity) else nil,
-				if col4 then col4[row] elseif record.df then fetch_sparse(d, entity) else nil
+			return va, fetch_any(b, entity, record, columns_map, row), fetch_any(c, entity, record, columns_map, row), fetch_any(d, entity, record, columns_map, row)
 		else
 			error("args exceeded")
 		end
@@ -7399,20 +7562,10 @@ local function world_new(DEBUG: boolean?)
 		return signal_connect(signals.removed, EcsOnRemove, "on_remove", component, fn :: any)
 	end
 
-	local function world_has(world: world, entity: i53,
+	-- world:has in a world with DontFragment ids: an id missing from the columns can
+	-- still be in a pool.
+	local function world_has_sparse(world: world, entity: i53, columns_map: { [i53]: Column },
 		a: i53, b: i53?, c: i53?, d: i53?, e: i53?): boolean
-
-		local record = entity_index_try_get_unsafe(entity)
-		if not record then
-			return false
-		end
-
-		local archetype = record.archetype
-		if not archetype then
-			return false
-		end
-
-			local columns_map = archetype.columns_map
 
 		if columns_map[a] ~= nil and
 			(b == nil or columns_map[b] ~= nil) and
@@ -7421,10 +7574,6 @@ local function world_new(DEBUG: boolean?)
 			(e == nil or error("args exceeded"))
 		then
 			return true
-		end
-
-		if not world.df_enabled then
-			return false
 		end
 
 		if b == nil then
@@ -7444,6 +7593,33 @@ local function world_new(DEBUG: boolean?)
 			(b == nil or dont_fragment_has(world, columns_map, entity, b)) and
 			(c == nil or dont_fragment_has(world, columns_map, entity, c)) and
 			(d == nil or dont_fragment_has(world, columns_map, entity, d))
+	end
+
+	local function world_has(world: world, entity: i53,
+		a: i53, b: i53?, c: i53?, d: i53?, e: i53?): boolean
+
+		-- entity_index_try_get_unsafe written out: the inliner leaves moves and jumps behind
+		local record = eindex_sparse_array[ECS_ENTITY_T_LO(entity)]
+		if not record or eindex_dense_array[record.dense] ~= entity then
+			return false
+		end
+
+		local archetype = record.archetype
+		if not archetype then
+			return false
+		end
+
+		local columns_map = archetype.columns_map
+
+		if df_enabled then
+			return world_has_sparse(world, entity, columns_map, a, b, c, d, e)
+		end
+
+		return columns_map[a] ~= nil and
+			(b == nil or columns_map[b] ~= nil) and
+			(c == nil or columns_map[c] ~= nil) and
+			(d == nil or columns_map[d] ~= nil) and
+			(e == nil or error("args exceeded"))
 	end
 
 	local function world_target(world: world, entity: i53, relation: i53, index: number?): i53?
@@ -7547,6 +7723,36 @@ local function world_new(DEBUG: boolean?)
 	local dont_fragment_delete_relation
 	local dont_fragment_delete_target
 
+	-- Entities whose relationship cleanup is running (see world_delete).
+	local deleting: { [i53]: true } = {}
+
+	-- Runs the entity's OnRemove hooks with delete = true and takes it out of its archetype
+	-- without freeing its id. Only for entities that something refers to; world_delete
+	-- has this inline for the rest.
+	local function world_delete_own_components(entity: i53, record: record)
+		if record.df then
+			dont_fragment_entity_sweep(world, entity, true)
+			record.df = nil
+		end
+
+		local archetype = record.archetype
+		if archetype and record.row ~= 0 then
+			local id_types = archetype.types
+			for i, cr in archetype.idrs do
+				local on_remove = cr.on_remove
+				if on_remove then
+					on_remove(entity, id_types[i], true)
+				end
+			end
+			local row = record.row
+			if row ~= 0 then
+				archetype_delete(world, record.archetype, row)
+				record.archetype = ROOT_ARCHETYPE
+				record.row = 0
+			end
+		end
+	end
+
 	local function world_delete(world: world, entity: i53)
 		local record = entity_index_try_get_unsafe(entity)
 		if not record then
@@ -7566,6 +7772,29 @@ local function world_new(DEBUG: boolean?)
 			if not (idr or idr_t or idr_r) then
 				-- nothing refers to this index any more, skip the lookups next time
 				record.cr = nil
+			elseif deleting[entity] then
+				-- Re-entered through a relationship cycle, or a hook deleting an entity whose
+				-- cleanup is running: drop its components now and let the outer call free the
+				-- id. Freed early, the index could be reused while the cascade is still
+				-- matching pairs on it.
+				world_delete_own_components(entity, record)
+				return
+			else
+				deleting[entity] = true
+				-- Dependents are cleaned up before the entity's own components, so OnRemove
+				-- runs for children before parents (how_to/110_hooks.luau). If the entity's
+				-- own archetype refers to the entity, its row goes first instead, so the
+				-- cascade below cannot reach the entity itself.
+				local archetype = record.archetype
+				if archetype then
+					local columns_map = archetype.columns_map
+					if (idr and columns_map[entity])
+						or (idr_t and columns_map[tgt])
+						or (idr_r and columns_map[rel])
+					then
+						world_delete_own_components(entity, record)
+					end
+				end
 			end
 
 			if idr then
@@ -7592,16 +7821,18 @@ local function world_new(DEBUG: boolean?)
 			-- The cascade nils idr, idr_t and idr_r as it consumes them, so keep handles for unmarking.
 			local marked_idr, marked_idr_t, marked_idr_r = idr, idr_t, idr_r
 
-			if idr and idr.sparse then
-				dont_fragment_delete_component(entity, idr)
-				idr = nil :: any
-			end
-			if idr_r and idr_r.sparse then
-				dont_fragment_delete_relation(rel, idr_r)
-				idr_r = nil :: any
-			end
-			if idr_t and idr_t.dont_fragment_pairs then
-				dont_fragment_delete_target(idr_t)
+			if df_enabled then
+				if idr and idr.sparse then
+					dont_fragment_delete_component(entity, idr)
+					idr = nil :: any
+				end
+				if idr_r and idr_r.sparse then
+					dont_fragment_delete_relation(rel, idr_r)
+					idr_r = nil :: any
+				end
+				if idr_t and idr_t.dont_fragment_pairs then
+					dont_fragment_delete_target(idr_t)
+				end
 			end
 
 			if idr then
@@ -7826,6 +8057,7 @@ local function world_new(DEBUG: boolean?)
 				marked_idr_r.flags = bit32.band(marked_idr_r.flags, ECS_ID_MARKED_FOR_DELETE_CLEAR)
 			end
 
+			deleting[entity] = nil
 			if eindex_dense_array[record.dense] ~= entity then
 				return
 			end

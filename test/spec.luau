@@ -2631,4 +2631,233 @@ TEST("model-based fuzz", function()
 	end
 end)
 
+--------------------------------------------------------------------------------
+-- world:delete keeps an entity's id reserved until its relationship cleanup is
+-- done, even when a hook or a cycle deletes it again.
+TEST("delete: re-entrancy and self-reference", function()
+	CASE("a hook deleting the parent mid-cascade does not free its id early")
+	do
+		local world = jecs.world()
+		local parent, x, y = world:entity(), world:entity(), world:entity()
+		local C = world:component()
+		local reborn, grand
+		world:removed(C, function()
+			if not reborn then
+				world:delete(parent)
+				reborn = world:entity()
+				grand = world:entity()
+				world:add(grand, pair(ChildOf, reborn))
+			end
+		end)
+		for _, child in { x, y } do
+			world:add(child, C)
+			world:add(child, pair(ChildOf, parent))
+		end
+		world:delete(parent)
+		CHECK(not world:contains(parent) and not world:contains(x) and not world:contains(y))
+		CHECK(ECS_ID(reborn) ~= ECS_ID(parent))
+		CHECK(world:contains(reborn) and world:contains(grand))
+		CHECK(world:has(grand, pair(ChildOf, reborn)))
+		CHECK((entity_index_ok(world)))
+	end
+
+	CASE("hooks still see the target of a parent that was deleted again")
+	do
+		local world = jecs.world()
+		local parent, x, y = world:entity(), world:entity(), world:entity()
+		local C = world:component()
+		local seen = {}
+		world:removed(C, function()
+			world:delete(parent)
+		end)
+		world:removed(ChildOf, function(_, id)
+			table.insert(seen, jecs.pair_second(world, id))
+		end)
+		for _, child in { x, y } do
+			world:add(child, C)
+			world:add(child, pair(ChildOf, parent))
+		end
+		world:delete(parent)
+		CHECK(#seen == 2 and seen[1] == parent and seen[2] == parent)
+	end
+
+	CASE("self pairs and self tags are removed with delete = true")
+	do
+		for _, make_id in {
+			function(world, e)
+				return pair(world:entity(), e)
+			end,
+			function(_, e)
+				return e
+			end,
+		} do
+			local world = jecs.world()
+			local e = world:entity()
+			local id = make_id(world, e)
+			local calls = {}
+			world:removed(if jecs.IS_PAIR(id) then jecs.pair_first(world, id) else id, function(_, removed, deleted)
+				table.insert(calls, { removed, deleted })
+			end)
+			world:add(e, id)
+			world:delete(e)
+			CHECK(#calls == 1 and calls[1][1] == id and calls[1][2] == true)
+			CHECK(not world:contains(e))
+			CHECK((entity_index_ok(world)))
+		end
+	end
+
+	CASE("relationship cycles delete each entity once")
+	do
+		local world = jecs.world()
+		local a, b = world:entity(), world:entity()
+		local C = world:component()
+		local removed = 0
+		world:removed(C, function()
+			removed += 1
+		end)
+		world:add(a, C)
+		world:add(b, C)
+		world:add(a, pair(ChildOf, b))
+		world:add(b, pair(ChildOf, a))
+		world:delete(a)
+		CHECK(not world:contains(a) and not world:contains(b))
+		CHECK(removed == 2)
+		CHECK((entity_index_ok(world)))
+	end
+end)
+
+--------------------------------------------------------------------------------
+-- DontFragment and IsA switch on extra work the first time a world uses them.
+-- Everything that existed before must keep working afterwards.
+TEST("features first used after the world is populated", function()
+	local function populate()
+		local world = jecs.world()
+		local A = world:component() :: Entity<number>
+		local B = world:component() :: Entity<number>
+		local es = {}
+		for i = 1, 8 do
+			local e = world:entity()
+			world:set(e, A, i)
+			if i % 2 == 0 then
+				world:set(e, B, -i)
+			end
+			es[i] = e
+		end
+		return world, A, B, es
+	end
+
+	CASE("DontFragment component: get, has, queries and delete")
+	do
+		local world, A, B, es = populate()
+		local plain_query = world:query(A)
+		local cached_query = world:query(B):cached()
+		local get, has, set, add = world.get, world.has, world.set, world.add
+		CHECK(#query_entities(world:query(A)) == 8)
+
+		local S = world:component() :: Entity<number>
+		local Tag = world:component()
+		world:add(S, jecs.DontFragment)
+		world:add(Tag, jecs.DontFragment)
+		-- nothing has used them yet
+		CHECK(get(world, es[1], S) == nil and not has(world, es[1], S))
+
+		-- functions taken before the feature was used see it too
+		set(world, es[1], S, 100)
+		add(world, es[1], Tag)
+		set(world, es[2], S, 200)
+		CHECK(get(world, es[1], S) == 100 and has(world, es[1], S) and has(world, es[1], Tag))
+		CHECK(not has(world, es[3], S) and get(world, es[3], S) == nil)
+		local a, s, b = get(world, es[2], A, S, B)
+		CHECK(a == 2 and s == 200 and b == -2)
+		local s1, a1 = get(world, es[1], S, A)
+		CHECK(s1 == 100 and a1 == 1)
+		CHECK(has(world, es[2], A, S, B) and not has(world, es[1], A, S, B))
+		CHECK(has(world, es[3], A) and get(world, es[3], A) == 3)
+
+		CHECK(#query_entities(world:query(S)) == 2)
+		CHECK(#query_entities(world:query(A, S)) == 2)
+		CHECK(#query_entities(world:query(A):without(S)) == 6)
+		CHECK(#query_entities(world:query(A, S):cached()) == 2)
+		CHECK(#query_entities(plain_query:iter()) == 8)
+		CHECK(#query_entities(cached_query) == 4)
+
+		world:set(es[2], S, 201)
+		CHECK(world:get(es[2], S) == 201)
+		world:remove(es[2], S)
+		CHECK(not world:has(es[2], S) and world:get(es[2], S) == nil)
+		world:delete(es[1])
+		CHECK(not world:contains(es[1]))
+		CHECK(#query_entities(world:query(S)) == 0)
+		world:add(es[3], Tag)
+		world:clear(es[3])
+		CHECK(not world:has(es[3], Tag) and not world:has(es[3], A))
+		CHECK((entity_index_ok(world)))
+	end
+
+	CASE("DontFragment relation: pairs, wildcards and target deletion")
+	do
+		local world, A, _, es = populate()
+		local Likes = world:component() :: Entity<number>
+		world:add(Likes, jecs.DontFragment)
+		local bob = world:entity()
+		world:set(es[1], pair(Likes, bob), 5)
+		world:set(es[2], pair(Likes, bob), 6)
+		CHECK(world:get(es[1], pair(Likes, bob)) == 5)
+		CHECK(world:has(es[1], pair(Likes, Wildcard)) and not world:has(es[3], pair(Likes, Wildcard)))
+		CHECK(world:target(es[1], Likes) == bob)
+		CHECK(#query_entities(world:query(A, pair(Likes, bob))) == 2)
+		world:delete(bob)
+		CHECK(not world:has(es[1], pair(Likes, Wildcard)))
+		CHECK(#query_entities(world:query(A, pair(Likes, Wildcard))) == 0)
+		CHECK(world:get(es[1], A) == 1)
+		CHECK((entity_index_ok(world)))
+	end
+
+	CASE("IsA: inherited columns are read, and set still creates an own column")
+	do
+		local world, A, _, es = populate()
+		local Base = world:component() :: Entity<number>
+		local Derived = world:component() :: Entity<number>
+		world:add(Derived, pair(jecs.IsA, Base))
+		local get, has, set, add = world.get, world.has, world.set, world.add
+
+		set(world, es[1], Derived, 10)
+		CHECK(has(world, es[1], Base) and get(world, es[1], Base) == 10)
+		CHECK(#query_entities(world:query(Base)) == 1)
+		CHECK(#query_entities(world:query(A, Base)) == 1)
+
+		-- the entity only inherits Base: set gives it a Base of its own
+		set(world, es[1], Base, 20)
+		CHECK(get(world, es[1], Base) == 20 and get(world, es[1], Derived) == 10)
+		world:remove(es[1], Base)
+		CHECK(get(world, es[1], Base) == 10)
+
+		set(world, es[2], Derived, 30)
+		add(world, es[2], Base)
+		CHECK(get(world, es[2], Derived) == 30 and get(world, es[2], Base) == nil)
+		CHECK(get(world, es[2], A) == 2 and get(world, es[3], Base) == nil)
+
+		world:delete(es[1])
+		CHECK(#query_entities(world:query(Base)) == 1)
+		CHECK((entity_index_ok(world)))
+	end
+
+	CASE("cached queries made before either feature keep matching new archetypes")
+	do
+		local world, A, B, es = populate()
+		local q = world:query(A, B):cached()
+		local S = world:component()
+		world:add(S, jecs.DontFragment)
+		world:add(es[1], S)
+		local C = world:component()
+		world:set(es[1], B, 1)
+		world:set(es[1], C, 1)
+		CHECK(#query_entities(q) == 5)
+		world:delete(C)
+		world:cleanup()
+		CHECK(#query_entities(q) == 5)
+		q:fini()
+	end
+end)
+
 return FINISH()

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Performance (ayoprismatic fork)
+- Worlds that never use `DontFragment` or `IsA` skip their checks in `get`, `has`, `add`, `set`, queries, record and archetype creation.
+
 ### Added
 - Added signals that allow listening to relation part of pairs in signals.
 
@@ -12,6 +15,8 @@
 - `World:targets`. Use `world:target(entity, relation, index)` with an increasing index instead.
 
 ### Fixed (ayoprismatic fork)
+- `world:delete` keeps an id reserved until its relationship cleanup finishes. Deleting an entity again from an `OnRemove` hook no longer lets its index be reused mid-cleanup, which could delete the children of an unrelated new entity.
+- Self-referencing pairs and tags reach `OnRemove` with `delete = true`.
 - `archetype_destroy` no longer leaves the destroyed archetype's id in component records' `cache`, so worlds that repeatedly create and reclaim empty archetypes do not grow unboundedly. Edge tables and dead `wildcard_pairs` records are released too.
 - `(R, *)` and `(*, T)` wildcard record sizes return to zero when their archetypes are destroyed, so their flags (for example the `OnDelete` cascade policy) do not leak onto a later entity that reuses the relation's index.
 
