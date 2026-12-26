@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 --[[
 	The DontFragement trait changes where a component is stored. A regular
 	component lives in archetype columns, which means that adding or removing it

@@ -1,5 +1,6 @@
+--!strict
+--!optimize 2
 local jecs = require("@jecs")
-local ECS_GENERATION = jecs.ECS_GENERATION
 local ECS_ID = jecs.ECS_ID
 local __ = jecs.Wildcard
 local pair = jecs.pair
@@ -8,7 +9,7 @@ local prettify = require("@modules/entity_visualiser").prettify
 
 local pe = prettify
 
-function print_centered_entity(entity, width: number)
+local function print_centered_entity(entity, width: number)
 	local entity_str = tostring(entity)
 	local entity_length = #entity_str
 
@@ -22,9 +23,6 @@ function print_centered_entity(entity, width: number)
 	print("|" .. centered_str .. "|")
 end
 
-local function name(world, e)
-	return world:get(world, e, jecs.Name) or pe(e)
-end
 local padding_enabled = false
 local function pad()
 	if padding_enabled then
@@ -37,7 +35,8 @@ type PatchedWorld = jecs.World & {
 	print_snapshot: (world: PatchedWorld) -> (),
 }
 
-local function lifetime_tracker_add(world: jecs.World, opt): PatchedWorld
+local function lifetime_tracker_add(base: jecs.World, opt): PatchedWorld
+	local world = base :: PatchedWorld
 	local entity_index = world.entity_index
 	local dense_array = entity_index.dense_array
 	local component_index = world.component_index
@@ -47,7 +46,7 @@ local function lifetime_tracker_add(world: jecs.World, opt): PatchedWorld
 	padding_enabled = opt.padding_enabled
 
 	local world_entity = world.entity
-	world.entity = function(_, entity)
+	local function tracked_entity(_: jecs.World, entity: jecs.Entity<any>?)
 		if entity then
 			return world_entity(world, entity)
 		end
@@ -61,10 +60,11 @@ local function lifetime_tracker_add(world: jecs.World, opt): PatchedWorld
 		pad()
 		return e
 	end
+	world.entity = tracked_entity :: typeof(world_entity)
 	world.print_entity_index = function()
 		local max_id = entity_index.max_id
 		local alive_count = entity_index.alive_count
-		local range_begin = entity_index.range_begin or jecs.Rest + 1
+		local range_begin = entity_index.range_begin or ENTITY_RANGE
 		local alive = table.move(dense_array, range_begin :: any, alive_count, 1, {})
 		local dead = table.move(dense_array, alive_count + 1, max_id, 1, {})
 
@@ -88,7 +88,7 @@ local function lifetime_tracker_add(world: jecs.World, opt): PatchedWorld
 		end
 		pad()
 	end
-	local timelines = {}
+	local timelines: { { [number]: string } } = {}
 	world.print_snapshot = function(_)
 		local timeline = #timelines + 1
 		local entity_column_width = 10
@@ -100,11 +100,7 @@ local function lifetime_tracker_add(world: jecs.World, opt): PatchedWorld
 		end
 
 		local max_id = entity_index.max_id
-		local alive_count = entity_index.alive_count
-		local alive = table.move(dense_array, 1 + jecs.Rest :: any, alive_count, 1, {})
-		local dead = table.move(dense_array, alive_count + 1, max_id, 1, {})
-
-		local data = {}
+		local data: { [number]: string } = {}
 		print("-------------------------------------------------------------------")
 		print(header)
 
@@ -122,7 +118,8 @@ local function lifetime_tracker_add(world: jecs.World, opt): PatchedWorld
 
 		table.insert(timelines, data)
 
-		local entities = {}
+		type Entry = { entity: jecs.Entity, id: number }
+		local entities: { Entry } = {}
 		for i = ENTITY_RANGE, max_id do
 			if dense_array[i] then
 				local entity = dense_array[i]
@@ -131,17 +128,13 @@ local function lifetime_tracker_add(world: jecs.World, opt): PatchedWorld
 			end
 		end
 
-		table.sort(entities, function(a, b)
+		table.sort(entities, function(a: Entry, b: Entry)
 			return a.id < b.id
 		end)
 
 		for _, entity_data in ipairs(entities) do
 			local entity = entity_data.entity
 			local id = entity_data.id
-			local status = "alive"
-			if id > alive_count then
-				status = "dead"
-			end
 			local row = string.format("| %-" .. entity_column_width .. "s     |", pe(entity))
 			for j = 1, timeline do
 				local timeline_data = timelines[j]
@@ -175,7 +168,7 @@ local function lifetime_tracker_add(world: jecs.World, opt): PatchedWorld
 
 		local idr_t = component_index[pair(__, e)]
 		if idr_t then
-			for archetype_id in idr_t.cache do
+			for _, archetype_id in idr_t.cache do
 				local archetype = world.archetypes[archetype_id]
 				for _, id in archetype.types do
 					if not jecs.IS_PAIR(id) then

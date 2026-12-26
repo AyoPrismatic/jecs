@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- Contract-level unit tests for the public jecs API.
 -- Run from the repo root: `luau test/spec.luau` (expects "0 fails").
 -- Complements test/tests.luau (regression repros) with one section per API
@@ -11,7 +12,7 @@ local testkit = require("@modules/testkit")
 local it = testkit.test()
 local TEST, CASE = it.TEST, it.CASE
 local CHECK, FINISH = it.CHECK, it.FINISH
-local CHECK_EXPECT_ERR = it.CHECK_EXPECT_ERR
+local CHECK_EXPECT_ERR = it.CHECK_EXPECT_ERR :: ((() -> ()) -> ())
 
 local pair = jecs.pair
 local Wildcard = jecs.Wildcard
@@ -20,6 +21,14 @@ local ECS_ID, ECS_GENERATION = jecs.ECS_ID, jecs.ECS_GENERATION
 
 type World = jecs.World
 type Entity<T = any> = jecs.Entity<T>
+
+-- Public ids are branded, but these tests also check their numeric representation.
+local function raw_id(id: jecs.Id): number
+	return (id :: any) :: number
+end
+local function entity_id(id: number): jecs.Entity
+	return (id :: any) :: jecs.Entity
+end
 
 -- Helpers ---------------------------------------------------------------------
 
@@ -151,8 +160,8 @@ TEST("id encoding", function()
 		CHECK(jecs.IS_PAIR(p))
 		CHECK(jecs.pair_first(world, p) == r)
 		CHECK(jecs.pair_second(world, p) == t)
-		CHECK(jecs.ECS_PAIR_FIRST(p) == ECS_ID(r))
-		CHECK(jecs.ECS_PAIR_SECOND(p) == ECS_ID(t))
+		CHECK(raw_id(jecs.ECS_PAIR_FIRST(p)) == ECS_ID(r))
+		CHECK(raw_id(jecs.ECS_PAIR_SECOND(p)) == ECS_ID(t))
 	end
 
 	CASE("pair is order sensitive")
@@ -203,11 +212,11 @@ TEST("id encoding", function()
 
 	CASE("ECS_GENERATION_INC increments and wraps at 2^16")
 	do
-		CHECK(ECS_GENERATION(jecs.ECS_GENERATION_INC(42)) == 1)
-		CHECK(ECS_ID(jecs.ECS_GENERATION_INC(42)) == 42)
+		CHECK(ECS_GENERATION(jecs.ECS_GENERATION_INC(entity_id(42))) == 1)
+		CHECK(ECS_ID(jecs.ECS_GENERATION_INC(entity_id(42))) == 42)
 		local e = jecs.ECS_COMBINE(42, 7)
 		CHECK(ECS_GENERATION(jecs.ECS_GENERATION_INC(e)) == 8)
-		CHECK(jecs.ECS_GENERATION_INC(jecs.ECS_COMBINE(42, 65535)) == 42)
+		CHECK(raw_id(jecs.ECS_GENERATION_INC(jecs.ECS_COMBINE(42, 65535))) == 42)
 	end
 end)
 
@@ -278,7 +287,7 @@ TEST("entity lifecycle", function()
 	CASE("many create/delete cycles never return a live duplicate")
 	do
 		local world = jecs.world()
-		local alive = {}
+		local alive: { jecs.Entity } = {}
 		local next_rand = rng(1234)
 		for _ = 1, 2000 do
 			if next_rand(3) == 1 and #alive > 0 then
@@ -302,10 +311,10 @@ TEST("entity lifecycle", function()
 		local world = jecs.world()
 		local wanted = 5000
 		local e = world:entity(wanted)
-		CHECK(e == wanted)
-		CHECK(world:contains(wanted))
+		CHECK(raw_id(e) == wanted)
+		CHECK(world:contains(entity_id(wanted)))
 		local other = world:entity()
-		CHECK(other ~= wanted)
+		CHECK(raw_id(other) ~= wanted)
 	end
 
 	CASE("world:entity(id) on an alive id returns it unchanged")
@@ -367,7 +376,7 @@ TEST("entity lifecycle", function()
 		local D = world:component() :: Entity<number>
 		local T = world:entity()
 		local R = world:entity()
-		local ways = {
+		local ways: { (jecs.Entity) -> () } = {
 			function(e) world:set(e, C, 1); world:remove(e, C) end,
 			function(e) world:set(e, C, 1); jecs.bulk_remove(world, e, { C }) end,
 			function(e) world:set(e, C, 1); world:clear(e) end,
@@ -460,28 +469,29 @@ TEST("entity lifecycle", function()
 		local e2 = world:entity() -- same index, next generation
 		CHECK(world:exists(e2))
 		CHECK(world:exists(e))
-		CHECK(not world:exists(999999))
+		CHECK(not world:exists(entity_id(999999)))
 		world:range(5000)
-		CHECK(not world:exists(4000))
+		CHECK(not world:exists(entity_id(4000)))
 	end
 
 	CASE("jecs.new_low_id returns an unused id below 257 and shares world:component()'s counter")
 	do
 		local world = jecs.world()
 		local C1 = world:component()
-		local low = jecs.new_low_id(world)
-		CHECK(low <= 256 and low > C1)
+		local new_low_id = jecs.new_low_id :: (World) -> jecs.Entity
+		local low = new_low_id(world)
+		CHECK(raw_id(low) <= 256 and raw_id(low) > raw_id(C1))
 		CHECK(world:contains(low))
 		CHECK(not world:has(low, jecs.Component))
 		local C2 = world:component()
-		CHECK(C2 > low and C2 <= 256)
-		CHECK(world.max_component_id == C2)
+		CHECK(raw_id(C2) > raw_id(low) and raw_id(C2) <= 256)
+		CHECK(world.max_component_id == raw_id(C2))
 		local ok = true
 		while ok do
 			ok = pcall(world.component, world)
 		end
-		local fallback = jecs.new_low_id(world)
-		CHECK(fallback > 256 and world:contains(fallback))
+		local fallback = new_low_id(world)
+		CHECK(raw_id(fallback) > 256 and world:contains(fallback))
 	end
 
 	CASE("clear removes every component but keeps the entity alive")
@@ -509,7 +519,7 @@ TEST("world:range()", function()
 	do
 		local world = jecs.world()
 		world:range(1000, 2000)
-		CHECK(world:entity() == 1001)
+		CHECK(raw_id(world:entity()) == 1001)
 	end
 
 	CASE("range_end is exclusive and enforced")
@@ -535,11 +545,11 @@ TEST("world:range()", function()
 		world:range(1000)
 		CHECK((entity_index_ok(world)))
 		world:delete(b)
-		CHECK(not world:contains(1000))
-		CHECK(not world:contains(500))
+		CHECK(not world:contains(entity_id(1000)))
+		CHECK(not world:contains(entity_id(500)))
 		CHECK((entity_index_ok(world)))
-		CHECK(world:entity() == 1001)
-		CHECK(world:entity(500) == 500 and world:contains(500))
+		CHECK(raw_id(world:entity()) == 1001)
+		CHECK(raw_id(world:entity(500)) == 500 and world:contains(entity_id(500)))
 		CHECK((entity_index_ok(world)))
 	end
 
@@ -566,8 +576,8 @@ TEST("world:range()", function()
 		local world = jecs.world()
 		world:range(1000)
 		local e = world:entity(500)
-		CHECK(e == 500)
-		CHECK(world:contains(500))
+		CHECK(raw_id(e) == 500)
+		CHECK(world:contains(entity_id(500)))
 	end
 end)
 
@@ -577,7 +587,7 @@ TEST("components and tags", function()
 	do
 		local world = jecs.world()
 		local C = world:component()
-		CHECK(C <= 256)
+		CHECK(raw_id(C) <= 256)
 		CHECK(world:has(C, jecs.Component))
 		CHECK(not jecs.is_tag(world, C))
 	end
@@ -601,7 +611,7 @@ TEST("components and tags", function()
 			ok = pcall(world.component, world)
 		end
 		CHECK(world.max_component_id == 256)
-		CHECK_EXPECT_ERR(world.component, world)
+		CHECK_EXPECT_ERR(function() world:component() end)
 	end
 
 	CASE("set then get returns the value, overwrite replaces it")
@@ -1025,7 +1035,7 @@ TEST("queries", function()
 		world:set(e2, A, 2)
 		world:add(e2, T)
 		local got = {}
-		for e, a, extra in world:query(A):with(T) do
+		for e, a, extra in world:query(A):with(T) :: jecs.Query<any, nil> do
 			CHECK(extra == nil)
 			CHECK(a == 2)
 			table.insert(got, e)
@@ -1182,7 +1192,7 @@ TEST("queries", function()
 		end
 		local q = world:query(c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], Tag)
 		local seen = 0
-		for e, v1, v2, v3, v4, v5, v6, v7, v8, v9, tag in q do
+		for e, v1, v2, v3, v4, v5, v6, v7, v8, v9, tag in q :: jecs.Query<...any> do
 			seen += 1
 			local i = expected[e]
 			CHECK(v1 == i * 100 + 1 and v8 == i * 100 + 8 and v9 == i * 100 + 9 and tag == nil)
@@ -1192,7 +1202,7 @@ TEST("queries", function()
 		CHECK(count(it()) == 11)
 		local cached = world:query(c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], Tag):cached()
 		seen = 0
-		for e, v1, v2, v3, v4, v5, v6, v7, v8, v9, tag in cached do
+		for e, v1, v2, v3, v4, v5, v6, v7, v8, v9, tag in cached :: jecs.Cached_Query<...any> do
 			seen += 1
 			local i = expected[e]
 			CHECK(v1 == i * 100 + 1 and v9 == i * 100 + 9 and tag == nil)
@@ -1324,7 +1334,7 @@ TEST("cached queries", function()
 		world:set(e3, A, 3)
 		local q = world:query(A):cached()
 		CHECK(#q:archetypes() == 3)
-		local seen = {}
+		local seen: { [jecs.Entity]: number } = {}
 		local first = true
 		for e in q do
 			seen[e] = (seen[e] or 0) + 1
@@ -1557,7 +1567,7 @@ TEST("signals: added / changed / removed", function()
 		local world = jecs.world()
 		local C = world:component() :: Entity<number>
 		local calls = { a = 0, b = 0, c = 0 }
-		local disconnect_a
+		local disconnect_a: () -> ()
 		disconnect_a = world:added(C, function()
 			calls.a += 1
 			disconnect_a()
@@ -1671,7 +1681,7 @@ TEST("cleanup traits", function()
 		local OwnedBy = world:entity()
 		world:add(OwnedBy, pair(jecs.OnDeleteTarget, jecs.Delete))
 		local owner = world:entity()
-		local items = {}
+		local items: { jecs.Entity } = {}
 		for _ = 1, 5 do
 			local item = world:entity()
 			world:add(item, pair(OwnedBy, owner))
@@ -1763,7 +1773,7 @@ TEST("cleanup traits", function()
 		local order = {}
 		local parent_name_seen
 		world:set(Name, jecs.OnRemove, function(e)
-			table.insert(order, world:get(e, Name))
+			table.insert(order, (world:get(e, Name)))
 			if world:get(e, Name) == "child" then
 				parent_name_seen = world:get(world:parent(e) :: any, Name)
 			end
@@ -1825,7 +1835,7 @@ TEST("cleanup traits", function()
 	do
 		local world = jecs.world()
 		local root = world:entity()
-		local all = {}
+		local all: { jecs.Entity } = {}
 		for _ = 1, 20 do
 			local mid = world:entity()
 			world:add(mid, pair(ChildOf, root))
@@ -2368,11 +2378,11 @@ TEST("debug mode", function()
 		local e = world:entity()
 		CHECK_EXPECT_ERR(function() world:remove(e, pair(Wildcard, R)) end)
 		CHECK_EXPECT_ERR(function() world:add(e, pair(Wildcard, R)) end)
-		CHECK(jecs.ECS_ID_IS_WILDCARD(pair(Wildcard, R)))
-		CHECK(jecs.ECS_ID_IS_WILDCARD(pair(R, Wildcard)))
-		CHECK(not jecs.ECS_ID_IS_WILDCARD(pair(R, e)))
-		CHECK(not jecs.ECS_ID_IS_WILDCARD(R))
-		CHECK(jecs.ECS_ID_IS_WILDCARD(Wildcard))
+		CHECK(jecs.ECS_ID_IS_WILDCARD(raw_id(pair(Wildcard, R))))
+		CHECK(jecs.ECS_ID_IS_WILDCARD(raw_id(pair(R, Wildcard))))
+		CHECK(not jecs.ECS_ID_IS_WILDCARD(raw_id(pair(R, e))))
+		CHECK(not jecs.ECS_ID_IS_WILDCARD(raw_id(R)))
+		CHECK(jecs.ECS_ID_IS_WILDCARD(raw_id(Wildcard)))
 	end
 
 	CASE("rejects dead components and pair members")
@@ -2402,7 +2412,7 @@ TEST("preregistered ids (jecs.component / jecs.tag / jecs.meta)", function()
 		CHECK(world:contains(Marker))
 		CHECK(jecs.is_tag(world, Marker))
 		-- user components come after the preregistered ones
-		CHECK(world:component() > Position)
+		CHECK(raw_id(world:component()) > raw_id(Position))
 		local e = world:entity()
 		world:set(e, Position, 3)
 		CHECK(world:get(e, Position) == 3)
@@ -2417,7 +2427,7 @@ TEST("model-based fuzz", function()
 		CASE(`seed {seed}`)
 		local next_rand = rng(seed)
 		local world = jecs.world()
-		local comps = {}
+		local comps: { jecs.Component } = {}
 		for i = 1, 5 do
 			comps[i] = world:component() :: Entity<number>
 		end
@@ -2430,11 +2440,12 @@ TEST("model-based fuzz", function()
 		local cached = world:query(A, B):without(Tag):cached()
 
 		-- model[e] = { [id] = value | true }
-		local model: { [number]: { [number]: any } } = {}
-		local alive: { number } = {}
-		local dead: { number } = {}
+		type Row = { [jecs.Id]: any }
+		local model: { [jecs.Entity]: Row } = {}
+		local alive: { jecs.Entity } = {}
+		local dead: { jecs.Entity } = {}
 
-		local function targets_of(m, relation)
+		local function targets_of(m: Row, relation: jecs.Entity)
 			local out = {}
 			for id in m do
 				if jecs.IS_PAIR(id) and jecs.pair_first(world, id) == relation then
@@ -2444,7 +2455,7 @@ TEST("model-based fuzz", function()
 			return out
 		end
 
-		local function model_add(e, id, value)
+		local function model_add(e: jecs.Entity, id: jecs.Id, value: any)
 			local m = model[e]
 			if jecs.IS_PAIR(id) and jecs.pair_first(world, id) == Owns then
 				for other in m do
@@ -2462,7 +2473,7 @@ TEST("model-based fuzz", function()
 			end
 		end
 
-		local function check_query(q, label, step)
+		local function check_query(q: jecs.Query<any, any> | jecs.Cached_Query<any, any>, label: string, step: number)
 			local want = {}
 			for _, e in alive do
 				local m = model[e]
@@ -2536,7 +2547,7 @@ TEST("model-based fuzz", function()
 		end
 
 		local function random_ids(count)
-			local ids, values = {}, {}
+			local ids: { jecs.Id }, values: { any } = {}, {}
 			for k = 1, count do
 				local r = next_rand(8)
 				if r <= 5 then
@@ -2640,7 +2651,7 @@ TEST("delete: re-entrancy and self-reference", function()
 		local world = jecs.world()
 		local parent, x, y = world:entity(), world:entity(), world:entity()
 		local C = world:component()
-		local reborn, grand
+		local reborn: jecs.Entity, grand: jecs.Entity
 		world:removed(C, function()
 			if not reborn then
 				world:delete(parent)
@@ -2684,10 +2695,10 @@ TEST("delete: re-entrancy and self-reference", function()
 	CASE("self pairs and self tags are removed with delete = true")
 	do
 		for _, make_id in {
-			function(world, e)
+			function(world: World, e: jecs.Entity): jecs.Id
 				return pair(world:entity(), e)
 			end,
-			function(_, e)
+			function(_: World, e: jecs.Entity): jecs.Id
 				return e
 			end,
 		} do

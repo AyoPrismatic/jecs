@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local jecs = require("@jecs")
 local pair = jecs.pair
 local ChildOf = jecs.ChildOf
@@ -57,7 +59,7 @@ end
 local map = {}
 local grid = 50
 
-local function add_to_voxel(source: jecs.Entity, position: vector, prev_voxel_id: jecs.Entity?)
+local function add_to_voxel(source: jecs.Entity, position: vector, prev_voxel_id: jecs.Entity<unknown>?)
 	local hash = position // grid
 	local voxel_id = map[hash]
 	if not voxel_id then

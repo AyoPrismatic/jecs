@@ -1,6 +1,5 @@
---!native
---!optimize 2
 --!strict
+--!optimize 2
 local Spring_Vector3 = require("./vector3")
 
 export type Spring = {
@@ -31,6 +30,7 @@ local function gammaCorrectD65(c)
 	return c < 3.1306684425e-3 and 12.92*c or 1.055*c^(1/2.4) - 0.055
 end
 
+@native
 local function rgbToLuv(value: Vector3): Color3
 	-- convert RGB to a variant of cieluv space
 	local r, g, b = value.X, value.Y, value.Z
@@ -59,6 +59,7 @@ local function rgbToLuv(value: Vector3): Color3
 
 	return Color3.new(l,u,v)
 end
+@native
 local function luvToRgb(value: Vector3): Color3
 	-- convert back from modified cieluv to rgb space
 	local l = value.X
@@ -97,6 +98,7 @@ local function luvToRgb(value: Vector3): Color3
 	)
 end
 
+@native
 local function step(spring: Spring, dt: number): Color3
 	Spring_Vector3.step((spring::any), dt)
 	return rgbToLuv(spring.g)

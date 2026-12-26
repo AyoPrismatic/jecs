@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local jecs = require("@jecs")
 local testkit = require("@modules/testkit")
 local mirror = require("@mirror")
@@ -77,14 +79,14 @@ do
 	local ents = table.create(N) :: {jecs.Entity}
 	local comps = {}
 	for i = 1, 2 do
-		comps[i] = world:component()
+		comps[i] = w:component()
 	end
 	for i = 1, N do
-		local e = world:entity()
+		local e = w:entity()
 		for _, c in comps do
-			world:set(e, c, i)
+			w:set(e, c, i)
 		end
-		entities[i] = e
+		ents[i] = e
 	end
 
 	BENCH("add fragmenting", function()
@@ -101,13 +103,13 @@ do
 	
 	BENCH("add fragmenting M", function()
 		for i = 1, START(N) do
-			world:add(entities[i], id)
+			w:add(ents[i], id)
 		end
 	end)
 
 	BENCH("remove fragmenting M", function()
 		for i = 1, START(N) do
-			world:remove(entities[i], id)
+			w:remove(ents[i], id)
 		end
 	end)
 

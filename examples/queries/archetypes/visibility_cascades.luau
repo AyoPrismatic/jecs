@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 -- To get the most out of performance, you can lift the inner loop of queries to
 -- the system in which you can do archetype-specific optimizations like finding
 -- the parent once per archetype rather than per entity.

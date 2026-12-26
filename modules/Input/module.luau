@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local UserInputService = game:GetService("UserInputService")
 local UserGameSettings = UserSettings():GetService("UserGameSettings")
 
@@ -101,7 +103,12 @@ local function radialDeadZone(value: Vector2, threshold: number): Vector2
 end
 
 -- Convert raw inputs into action state. This function will apply modifiers like dead zones or sensitivity multipliers.
-local function deriveActionState(deltaTime: number)
+type Actions = {
+	boolean: { [string]: boolean },
+	value2d: { [string]: Vector2 },
+}
+
+local function deriveActionState(deltaTime: number): Actions
 	local keyboardMove = virtualVector2(rawInput.w, rawInput.s, rawInput.a, rawInput.d)
 	local gamepadMove = radialDeadZone(rawInput.leftThumbstickDelta, 0.2)
 
@@ -135,7 +142,12 @@ local ACTIONS_2D = {
 	look = true,
 }
 
-local DEFAULT_PHASE_STATE = {
+type Phase = Actions & {
+	justPressedCounts: { [string]: number },
+	justReleasedCounts: { [string]: number },
+}
+
+local DEFAULT_PHASE_STATE: Phase = {
 	boolean = {},
 	justPressedCounts = {} :: { [string]: number },
 	justReleasedCounts = {} :: { [string]: number },
@@ -158,13 +170,13 @@ local function copyDeep<T>(value: T): T
 
 		return clone
 	else
-		return value
+		return value :: T
 	end
 end
 
 local lastInputState = deriveActionState(0)
 local currentPhase = DEFAULT_PHASE_STATE
-local phases = {}
+local phases: { [string]: Phase } = {}
 
 local Input = {}
 
@@ -232,8 +244,8 @@ end
 function Input.update(deltaTime: number)
 	local inputState = deriveActionState(deltaTime)
 
-	local presses = {}
-	local releases = {}
+	local presses: { string } = {}
+	local releases: { string } = {}
 	for action, value in inputState.boolean do
 		if value and not lastInputState.boolean[action] then
 			table.insert(presses, action)

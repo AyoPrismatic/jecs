@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 local remotes = require("./remotes")
 local jecs = require("@jecs")
 local collect = require("@modules/collect")

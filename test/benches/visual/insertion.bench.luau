@@ -1,6 +1,5 @@
+--!strict
 --!optimize 2
---!native
-
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local jecs = require(ReplicatedStorage.Lib:Clone())
 local ecs = jecs.world()

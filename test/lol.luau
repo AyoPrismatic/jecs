@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local c = {
 	white_underline = function(s: any)
 		return `\27[1;4m{s}\27[0m`

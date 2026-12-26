@@ -1,4 +1,5 @@
-
+--!strict
+--!optimize 2
 local Treemap = {}
 
 export type Rect = {
@@ -14,6 +15,7 @@ export type Item = {
 	[any]: any,
 }
 
+@native
 local function worst_aspect(row_total: number, row_min: number, row_max: number, w: number): number
 	if row_total <= 0 or row_min <= 0 or w <= 0 then return math.huge end
 	local s2 = row_total * row_total
@@ -22,6 +24,7 @@ local function worst_aspect(row_total: number, row_min: number, row_max: number,
 	return math.max((w2 * row_max) / s2, s2 / (w2 * row_min))
 end
 
+@native
 local function layout_row(
 	row_values: { number },
 	row_items: { Item },

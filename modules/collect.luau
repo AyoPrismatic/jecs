@@ -1,23 +1,28 @@
+--!strict
+--!optimize 2
 local function collect(signal)
-	local enqueued = {}
-
-	local i = 0
+	-- Removing index one shifts every pending event. Advance a cursor instead
+	-- and release consumed arguments even when the queue never drains.
+	local enqueued: { { [number]: any, n: number } } = {}
+	local head, tail = 1, 0
 
 	local connection = signal:Connect(function(...)
-		table.insert(enqueued, { ... })
-		i += 1
+		tail += 1
+		enqueued[tail] = table.pack(...)
 	end)
 
-	return function(): any
-		if i == 0 then
+	return function(): ...any
+		if head > tail then
 			return
 		end
 
-		i -= 1
-
-		local args: any = table.remove(enqueued, 1)
-
-		return unpack(args)
+		local args = enqueued[head]
+		enqueued[head] = nil
+		head += 1
+		if head > tail then
+			head, tail = 1, 0
+		end
+		return unpack(args, 1, args.n)
 	end, connection
 end
 

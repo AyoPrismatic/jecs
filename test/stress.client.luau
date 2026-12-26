@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 _G.__JECS_HI_COMPONENT_ID = 300
@@ -67,7 +69,7 @@ for _ = 1, 200 do -- 200 systems
 end
 
 local worldCreateTime = os.clock() - startTime
-local results = {}
+local results: { number }? = {}
 startTime = os.clock()
 
 RunService.Heartbeat:Connect(function()

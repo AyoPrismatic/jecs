@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 --[[
 	Understanding the basic architecture of queries helps to make the right
 	tradeoffs when using queries in games. The biggest impact on query performance

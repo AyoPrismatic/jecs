@@ -1,4 +1,5 @@
-
+--!strict
+--!optimize 2
 local Codex_View = require("../module")
 local ImRect     = require("../../ImRect/module")
 

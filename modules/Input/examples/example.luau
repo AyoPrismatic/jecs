@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local RunService = game:GetService("RunService")
 
 local Input = require("@modules/Input/module")

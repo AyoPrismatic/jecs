@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local jecs = require("@jecs")
 
 local testkit = require("@modules/testkit")
@@ -15,11 +17,19 @@ local it = testkit.test()
 local TEST, CASE = it.TEST, it.CASE
 local CHECK, FINISH = it.CHECK, it.FINISH
 local SKIP, FOCUS = it.SKIP, it.FOCUS
-local CHECK_EXPECT_ERR = it.CHECK_EXPECT_ERR
+local CHECK_EXPECT_ERR = it.CHECK_EXPECT_ERR :: ((() -> ()) -> ())
 
 type World = jecs.World
 type Entity<T=nil> = jecs.Entity<T>
 type Id<T=unknown> = jecs.Id<T>
+
+-- Public ids are branded, but these tests also check their numeric representation.
+local function raw_id(id: jecs.Id): number
+	return (id :: any) :: number
+end
+local function entity_id(id: number): jecs.Entity
+	return (id :: any) :: jecs.Entity
+end
 
 local entity_visualiser = require("@modules/entity_visualiser")
 local dwi = entity_visualiser.stringify
@@ -29,15 +39,15 @@ TEST("range: explicit out-of-range entity does not poison auto-allocator", funct
 	world:range(0, 2000)
 	-- Explicit IDs are an escape hatch: 5000 is outside [0, 2000) but allowed.
 	local explicit = world:entity(5000)
-	CHECK(explicit == 5000)
-	CHECK(world:contains(5000))
+	CHECK(raw_id(explicit) == 5000)
+	CHECK(world:contains(entity_id(5000)))
 	-- The auto-allocator must keep handing out IDs from inside the range,
 	-- not 5001 (which would trip the "Entity is outside range" assertion).
 	local auto = world:entity()
-	CHECK(auto < 2000)
+	CHECK(raw_id(auto) < 2000)
 	CHECK(world:contains(auto))
 	local auto2 = world:entity()
-	CHECK(auto2 < 2000)
+	CHECK(raw_id(auto2) < 2000)
 	CHECK(auto2 ~= auto)
 	-- After an OOB explicit + auto-gen + delete, the next auto-gen must
 	-- recycle the deleted in-range id rather than silently overwriting it
@@ -137,7 +147,7 @@ TEST("repro 2", function()
 		local matchEntity = world:entity()
 		world:add(matchEntity, jecs.pair(jecs.ChildOf, slotEntity))
 
-		local teams = {}
+		local teams: { Entity } = {}
 		for t = 1, 2 do
 			local teamEntity = world:entity()
 			world:add(teamEntity, team)
@@ -154,7 +164,7 @@ TEST("repro 2", function()
 		-- doing something as simple as adding this pair causes error rate to change. When this isn't here, sessionDeletedCount drops from 100% to 80%.
 		world:add(matchEntity, jecs.pair(activeRound, roundEntity))
 
-		local sessions = {}
+		local sessions: { Entity } = {}
 		for j = 1, #teams do
 			-- random number of players on team
 			for _ = 1, 1 + (i % 5) do
@@ -248,7 +258,7 @@ TEST("reproduce idr_t nil archetype bug", function()
 
 	local batchSize = 200
 
-	local trackedEntities: { [number]: { parentId: number? } } = {}
+	local trackedEntities: { [Entity]: { parentId: Entity? } } = {}
 
     for i = 1, batchSize do
 
@@ -848,7 +858,7 @@ TEST("ChildOf cascade: world_target must not return non-alive parent", function(
 	end
 
 	-- Delete all parents (collect first to avoid iterator invalidation)
-	local toDelete = {}
+	local toDelete: { Entity } = {}
 	for e in w:query(ParentTag):iter() do
 		toDelete[#toDelete + 1] = e
 	end
@@ -1316,12 +1326,12 @@ TEST("world:delete()", function()
 		world:add(id, jecs.Component)
 
 		local e = world:entity()
-		world:set(e, id, 1)
+		world:set(e, id :: jecs.Component, 1)
 		CHECK(world:get(e, id) == 1)
 		world:delete(id)
 		local recycled = world:entity()
 		world:add(recycled, jecs.Component)
-		world:set(e, recycled, 1)
+		world:set(e, recycled :: jecs.Component, 1)
 		CHECK(world:has(recycled, jecs.Component))
 		CHECK(world:get(e, recycled) == 1)
 	end
@@ -1411,7 +1421,7 @@ TEST("world:delete()", function()
 		world:set(e, Poison, 5)
 		world:set(e, Health, 50)
 
-		local children = {}
+		local children: { Entity } = {}
 		for i = 1, 10 do
 			local child = world:entity()
 			world:set(child, Poison, 9999)
@@ -1432,7 +1442,7 @@ TEST("world:delete()", function()
 
 		e = world:entity()
 
-		local friends = {}
+		local friends: { Entity } = {}
 		for i = 1, 10 do
 			local friend = world:entity()
 			world:set(friend, Poison, 9999)
@@ -1549,7 +1559,7 @@ TEST("world:delete()", function()
 	do CASE "fast delete"
 		local world = jecs.world()
 
-		local entities = {}
+		local entities: { Entity } = {}
 		local Health = world:component()
 		local Poison = world:component()
 
@@ -2070,7 +2080,7 @@ TEST("world:range()", function()
 		local id = world:entity()
 
 		print("<local e = world:entity(id + 1)>")
-		local e = world:entity((id::any) + 1)
+		local e = world:entity(raw_id(id) + 1)
 		print("</local e = world:entity(id + 1)>")
 
 		CHECK(world:contains(id))
@@ -2109,7 +2119,7 @@ TEST("world:range()", function()
 		local world = jecs.world()
 		world:range(400, 1000)
 		local id = world:entity()
-		local e = world:entity(id::any + 5)
+		local e = world:entity(raw_id(id) + 5)
 		CHECK(e::any == (id::any) + 5)
 
 		CHECK(world:contains(e))
@@ -2177,7 +2187,7 @@ TEST("world:entity()", function()
 		local ctype = world:component()
 		local id = world:entity()
 
-		local e = world:entity((id::any) + 1)
+		local e = world:entity(raw_id(id) + 1)
 
 		CHECK(world:contains(id))
 		CHECK(world:contains(e))
@@ -2635,7 +2645,7 @@ TEST("world:query()", function()
 
 		local q = world:query(unpack(components))
 
-		for entity, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o in q do
+		for entity, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o in q :: jecs.Query<...any> do
 			CHECK(a == 13 ^ 1)
 			CHECK(b == 13 ^ 2)
 			CHECK(c == 13 ^ 3)
@@ -3643,11 +3653,12 @@ TEST("archetype_destroy releases every reference to the archetype", function()
 
 	do CASE "wildcard record forgets dead pair records"
 		local r_wildcard = world.component_index[pair(R, __)]
-		CHECK(count(r_wildcard.wildcard_pairs) == 1)
-		for id, record in r_wildcard.wildcard_pairs do
+		local wildcard_pairs = assert(r_wildcard.wildcard_pairs)
+		CHECK(count(wildcard_pairs) == 1)
+		for id, record in wildcard_pairs do
 			CHECK(world.component_index[id] == record)
 		end
-		CHECK(r_wildcard.wildcard_pairs[pair(R, targets[1])] ~= nil)
+		CHECK(wildcard_pairs[pair(R, targets[1])] ~= nil)
 	end
 
 	do CASE "world:delete still cleans up pairs targeting a deleted entity"
@@ -3734,7 +3745,7 @@ TEST("warm set-new and add-tag transitions", function()
 		local neither = world:query(A, B, rel):without(Mid, Added):cached()
 
 		local es, mid, added = {}, {}, {}
-		local function valueB(i): number?
+		local function valueB(i: number): number?
 			return if i % 4 == 0 then nil else i * 10
 		end
 
@@ -3751,10 +3762,10 @@ TEST("warm set-new and add-tag transitions", function()
 			end
 		end
 
-		local function matches(query, member)
+		local function matches(query: typeof(withMid) | typeof(withAdded), member: (Entity) -> boolean)
 			local seen = {}
 			for e, a, b, r, m in query do
-				local i = table.find(es, e)
+				local i = assert(table.find(es, e))
 				CHECK(not seen[e] and member(e))
 				CHECK(a == i and b == valueB(i) and r == i * 100)
 				if query == withMid then

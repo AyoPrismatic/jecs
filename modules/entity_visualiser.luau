@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local jecs = require("@jecs")
 local ECS_GENERATION = jecs.ECS_GENERATION
 local ECS_ID = jecs.ECS_ID
@@ -83,7 +85,8 @@ local function stringify(world: jecs.World)
 		return tbl(e).type
 	end
 	local function records(e: jecs.Entity)
-		return tbl(e).records
+		local arch = tbl(e) :: jecs.Archetype & { records: { jecs.Record }? }
+		return arch.records
 	end
 	local function columns(e: jecs.Entity)
 		return tbl(e).columns

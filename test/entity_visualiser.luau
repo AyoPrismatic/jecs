@@ -1,7 +1,9 @@
+--!strict
+--!optimize 2
 local jecs = require("@jecs")
 local pair = jecs.pair
 local ChildOf = jecs.ChildOf
-local lifetime_tracker_add = require("@tools/lifetime_tracker")
+local lifetime_tracker_add = require("@modules/lifetime_tracker")
 local world = lifetime_tracker_add(jecs.world(), {padding_enabled=false})
 local FriendsWith = world:component()
 world:print_snapshot()

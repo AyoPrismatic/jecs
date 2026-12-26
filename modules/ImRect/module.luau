@@ -1,7 +1,5 @@
---!native
---!optimize 2
 --!strict
-
+--!optimize 2
 local UserInputService  = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -162,6 +160,7 @@ to the 'loc' argument in widget drawing.
 local KNUTH_GR_32 = 2654435769
 local MOD53       = 2 ^ 53
 
+@native
 local function djb2_hash(s: string): number
 	local h = 5381
 	for i = 1, #s do
@@ -365,6 +364,7 @@ local function to_transparency(c: Color): number
 	return 1 - c.a
 end
 
+@native
 local function rgb_to_hsv(r: number, g: number, b: number): (number, number, number)
 	local mx = math.max(r, g, b)
 	local mn = math.min(r, g, b)
@@ -385,6 +385,7 @@ local function rgb_to_hsv(r: number, g: number, b: number): (number, number, num
 	return h, s, mx
 end
 
+@native
 local function hsv_to_rgb(h: number, s: number, v: number): (number, number, number)
 	if s == 0 then return v, v, v end
 	local hh = (h % 1) * 6

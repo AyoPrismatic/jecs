@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 --[[
 	Signals let you subscribe to component add, change, and remove events with
 	multiple listeners per component. Unlike hooks (see 110_hooks.luau), which

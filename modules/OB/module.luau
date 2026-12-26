@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 local jecs = require("@jecs")
 
 type World = jecs.World

@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 --[[
 	By default, components being registered on runtime is useful for how dynamic
 	it can be. But, sometimes being able to register components without having

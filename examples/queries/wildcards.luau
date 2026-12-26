@@ -1,9 +1,11 @@
+--!strict
+--!optimize 2
 local jecs = require("@jecs")
 local pair = jecs.pair
-local world = jecs.World.new()
+local world = jecs.world()
 local Name = world:component()
 
-local function named(ctr, name)
+local function named(ctr: (jecs.World) -> jecs.Entity, name: string)
 	local e = ctr(world)
 	world:set(e, Name, name)
 	return e
@@ -29,7 +31,7 @@ local __ = jecs.Wildcard
 for entity, amount in world:query(pair(Eats, __)) do
 	-- Iterate the query
 	local food = world:target(entity, Eats)
-	print(`{name(entity)} eats {amount} {name(food)}`)
+	print(`{name(entity)} eats {amount} {name(assert(food))}`)
 end
 
 -- Output:

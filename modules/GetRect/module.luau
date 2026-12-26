@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local state_table = {} :: {[GuiObject]: Active_Widget }
 type Active_Widget = {
 	last_update_time: number,
@@ -18,7 +20,7 @@ local function orphan<T>(template: T): T
 	return instance:Clone() :: T
 end
 
-local function find_or_create_state<T>(rect: GuiObject): (T, boolean)
+local function find_or_create_state(rect: GuiObject): (Active_Widget, boolean)
 	local state = state_table[rect]
 	if state then 
 		return state, false

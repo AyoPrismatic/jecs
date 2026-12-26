@@ -1,19 +1,29 @@
+--!strict
+--!optimize 2
 local jecs = require("@jecs")
 local mirror = require("@mirror")
 
-type i53 = number
+local testkit = require("@modules/testkit")
+local BENCH, START = testkit.benchmark()
+local function TITLE(s: string)
+	print(testkit.color.white(s))
+end
 
 do
 	TITLE(testkit.color.white_underline("Jecs query"))
-	local ecs = jecs.World.new()
+	local ecs = jecs.world()
 	do
 		TITLE("one component in common")
 
-		local function view_bench(world: jecs.World, A: i53, B: i53, C: i53, D: i53, E: i53, F: i53, G: i53, H: i53)
+		local function view_bench(world: jecs.World, A: jecs.Id, B: jecs.Id, C: jecs.Id, D: jecs.Id)
+			local query = world:query(D, C, B, A):cached()
 			BENCH("4 component", function()
-				for _ in world:query(D, C, B, A) do
+				for _ = 1, START(20) do
+					for _ in query do
+					end
 				end
 			end)
+			query:fini()
 		end
 
 		local D1 = ecs:component()
@@ -25,6 +35,7 @@ do
 		local D7 = ecs:component()
 		local D8 = ecs:component()
 
+		math.randomseed(42)
 		local function flip()
 			return math.random() >= 0.15
 		end
@@ -77,21 +88,25 @@ do
 			a += 1
 		end
 
-		view_bench(ecs, D1, D2, D3, D4, D5, D6, D7, D8)
+		view_bench(ecs, D1, D2, D3, D4)
 	end
 end
 
 do
 	TITLE(testkit.color.white_underline("Mirror query"))
-	local ecs = mirror.World.new()
+	local ecs = mirror.world()
 	do
 		TITLE("one component in common")
 
-		local function view_bench(world: jecs.World, A: i53, B: i53, C: i53, D: i53, E: i53, F: i53, G: i53, H: i53)
+		local function view_bench(world: mirror.World, A: jecs.Id, B: jecs.Id, C: jecs.Id, D: jecs.Id)
+			local query = world:query(D, C, B, A):cached()
 			BENCH("4 component", function()
-				for _ in world:query(D, C, B, A) do
+				for _ = 1, START(20) do
+					for _ in query do
+					end
 				end
 			end)
+			query:fini()
 		end
 
 		local D1 = ecs:component()
@@ -103,6 +118,7 @@ do
 		local D7 = ecs:component()
 		local D8 = ecs:component()
 
+		math.randomseed(42)
 		local function flip()
 			return math.random() >= 0.15
 		end
@@ -155,6 +171,6 @@ do
 			a += 1
 		end
 
-		view_bench(ecs, D1, D2, D3, D4, D5, D6, D7, D8)
+		view_bench(ecs, D1, D2, D3, D4)
 	end
 end

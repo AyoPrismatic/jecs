@@ -1,6 +1,5 @@
---!optimize 2
---!native
 --!strict
+--!optimize 2
 --draft 4
 
 type i53 = number
@@ -99,7 +98,7 @@ export type Query<T...> = typeof(setmetatable(
 		iter: Iter<T...>,
 		with: ((Query<T...>, ...Component) -> Query<T...>),
 		without: ((Query<T...>, ...Component) -> Query<T...>),
-		archetypes: (Query<T...>) -> { Archetype },
+		archetypes: (Query<T...>, override: boolean?) -> { Archetype },
 		cached: (Query<T...>) -> Cached_Query<T...>,
 		has: (Query<T...>, Entity) -> boolean,
 		sort: (Query<T...>, (Archetype, Archetype) -> boolean) -> Query<T...>,
@@ -267,7 +266,7 @@ type world = {
 }
 
 export type World = {
-	archetype_edges: Map<number, Map<Entity, Archetype>>,
+	archetype_edges: Map<number, Map<Component, Archetype>>,
 	exclusive_back_edges: Map<number, Map<number, Entity>>,
 	archetype_index: { [string]: Archetype },
 	archetypes: Archetypes,
@@ -293,7 +292,6 @@ export type World = {
 	--- Creates a new entity
 	entity:
 			& ((self: World) -> Entity<nil>)
-			& ((self: World, id: Entity) -> Entity)
 			& ((self: World, id: number) -> Entity)
 			& (<T>(self: World, id: Component<T>) -> Component<T>),
 	--- Creates a new entity located in the first 256 ids.
@@ -385,6 +383,8 @@ export type Record = {
 	dense: i24,
 }
 export type ComponentRecord = {
+	cache: { ArchetypeId },
+	wildcard_pairs: { [Component]: ComponentRecord }?,
 	records: { [i24]: number },
 	counts: { [i24]: number },
 	flags: number,
@@ -459,7 +459,18 @@ local function ecs_assert(condition, msg: string?)
 	end
 end
 
-local ECS_INTERNAL_ERROR_MULTIPLE_JECS_VERSIONS = [[
+local function ECS_ASSERT_VALID_VERSION(world: world)
+	local expected = JECS_MAGIC_NUMBER
+	local actual = world.magic
+
+	if actual == expected then return end
+
+	if actual > expected then
+		-- TODO(marcus): is this correct..
+		expected, actual = actual, expected
+	end
+
+	error(string.format([[
 	Well... looks like someone made an oopsie !
 	This world was created by a different jecs module instance than the one currently being used.
 
@@ -472,20 +483,7 @@ local ECS_INTERNAL_ERROR_MULTIPLE_JECS_VERSIONS = [[
 	queries, or entities between helpers from different jecs copies.
 	This could be because you have a patched version of jecs that you are using that do not match with what your dependencies expect.
 
-]]
-
-local function ECS_ASSERT_VALID_VERSION(world: world)
-	local expected = JECS_MAGIC_NUMBER
-	local actual = world.magic
-
-	if actual == expected then return end
-
-	if actual > expected then
-		-- TODO(marcus): is this correct..
-		expected, actual = actual, expected
-	end
-
-	error(string.format(ECS_INTERNAL_ERROR_MULTIPLE_JECS_VERSIONS, expected, actual))
+]], tostring(expected), tostring(actual)))
 end
 
 local ecs_metadata: Map<i53, Map<i53, any>> = {}
@@ -528,6 +526,7 @@ local function ECS_IS_PAIR(e: number): boolean
 	return e > ECS_PAIR_OFFSET
 end
 
+@native
 local function ECS_GENERATION_INC(e: i53): i53
 	if e > ECS_ENTITY_MASK then
 		local id = e % ECS_ENTITY_MASK
@@ -555,6 +554,7 @@ local function ECS_GENERATION(e: i53)
 	return e // ECS_ENTITY_MASK
 end
 
+@native
 local function ECS_PAIR(pred: i53, obj: i53): i53
 	pred %= ECS_ENTITY_MASK
 	obj %= ECS_ENTITY_MASK
@@ -595,6 +595,7 @@ local function entity_index_try_get_any(entity_index: entityindex, entity: i53):
 	return r
 end
 
+@native
 local function entity_index_try_get(entity_index: entityindex, entity: i53): record?
 	local r = entity_index_try_get_any(entity_index, entity)
 	if r then
@@ -609,6 +610,7 @@ local function entity_index_try_get(entity_index: entityindex, entity: i53): rec
 	return r
 end
 
+@native
 local function entity_index_try_get_fast(entity_index: entityindex, entity: i53): record?
 	local r = entity_index_try_get_any(entity_index, entity)
 	if r then
@@ -679,6 +681,7 @@ local function entity_index_park_free(entity_index: entityindex, slot: number)
 	entity_index.sparse_array[ECS_ID(entity)].dense = tail
 end
 
+@native
 local function ENTITY_INDEX_NEW_ID(world: world): i53
 	local entity_index = world.entity_index
 	local ROOT_ARCHETYPE = world.ROOT_ARCHETYPE
@@ -878,6 +881,7 @@ local function archetype_move_plan(src: archetype, dst: archetype): { any }
 	return plan
 end
 
+@native
 local function archetype_move(
 	entity_index: entityindex,
 	entity: i53,
@@ -1119,6 +1123,7 @@ local function pool_create(): pool
 	}
 end
 
+@native
 local function pool_find(pool: pool, e: i53): number
 	local key = ECS_ENTITY_T_LO(e)
 	if key > pool.map_max then
@@ -1127,6 +1132,7 @@ local function pool_find(pool: pool, e: i53): number
 	return buffer.readu32(pool.map, key * 4)
 end
 
+@native
 local function pool_insert(pool: pool, e: i53, v: any)
 	local n = pool.size + 1
 	if n > pool.capacity then
@@ -1169,6 +1175,7 @@ local function pool_reset(pool: pool)
 	pool.size = 0
 end
 
+@native
 local function pool_remove(pool: pool, idx: number, e: i53)
 	local map = pool.map
 	local entities = pool.entities
@@ -1185,6 +1192,7 @@ local function pool_remove(pool: pool, idx: number, e: i53)
 	pool.size = n - 1
 end
 
+@native
 local function pool_erase(pool: pool, e: i53)
 	local key = ECS_ENTITY_T_LO(e)
 	if key > pool.map_max then
@@ -1564,6 +1572,7 @@ local function dont_fragment_entity_sweep(world: world, entity: i53, deleted: bo
 	end
 end
 
+@native
 local function dont_fragment_has(world: world, columns_map: { [i53]: Column }, entity: i53, id: i53): boolean
 	if columns_map[id] ~= nil then
 		return true
@@ -1886,6 +1895,7 @@ local function archetype_traverse_add(world: world, id: i53, from: archetype): a
 	return to
 end
 
+@native
 local function archetype_fast_delete_last(columns: { Column }, column_count: number)
 	for i, column in columns do
 		if column ~= NULL_ARRAY then
@@ -1894,6 +1904,7 @@ local function archetype_fast_delete_last(columns: { Column }, column_count: num
 	end
 end
 
+@native
 local function archetype_fast_delete(columns: { Column }, column_count: number, row: number)
 	for i, column in columns do
 		if column ~= NULL_ARRAY then
@@ -1903,6 +1914,7 @@ local function archetype_fast_delete(columns: { Column }, column_count: number, 
 	end
 end
 
+@native
 local function archetype_delete(world: world, archetype: archetype, row: number)
 	local entity_index = world.entity_index
 	local columns = archetype.columns
@@ -2201,6 +2213,7 @@ local function query_archetypes_df(query: query)
 end
 
 -- returns the matching archetypes and, in a world with DontFragment ids, query.df
+@native
 local function query_resolve(query: query, override: boolean?): ({ archetype }, ...boolean?)
 	local compatible_archetypes: { archetype } = query.compatible_archetypes :: any
 	if not compatible_archetypes or override then
@@ -2614,6 +2627,7 @@ local function query_iter_df_plan(query: query): () -> (i53, ...any)
 	local rp 				= 1
 	local ip 				= 1
 
+	@native
 	local function it(): any
 		while true do
 			local op = ops[ip]
@@ -2971,6 +2985,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 
 		if check_pools == nil and without_pools == nil and frag_without == nil then
 			if single_df_pool == src_pool and n_ids == 1 then
+				@native
 				local function it(): any
 					local i = n
 					if i < 1 then
@@ -2992,6 +3007,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 					local other_max = other.map_max
 					local other_values = other.values
 
+					@native
 					local function it(): any
 						for i = n, 1, -1 do
 							local j = i - 1
@@ -3022,6 +3038,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 				local other_max = other.map_max
 				local other_values = other.values
 
+				@native
 				local function it(): any
 					for i = n, 1, -1 do
 						local j = i - 1
@@ -3054,6 +3071,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 					local max3 = pool3.map_max
 					local values3 = pool3.values
 
+					@native
 					local function it(): any
 						for i = n, 1, -1 do
 							local j = i - 1
@@ -3090,6 +3108,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 				local map3 = pool3.map
 				local max3 = pool3.map_max
 				local values3 = pool3.values
+				@native
 				local function it(): any
 					for i = n, 1, -1 do
 						local j = i - 1
@@ -3135,6 +3154,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 					local map4 = pool4.map
 					local max4 = pool4.map_max
 					local values4 = pool4.values
+					@native
 					local function it(): any
 						for i = n, 1, -1 do
 							local j = i - 1
@@ -3179,6 +3199,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 				local map4 = pool4.map
 				local max4 = pool4.map_max
 				local values4 = pool4.values
+				@native
 				local function it(): any
 					for i = n, 1, -1 do
 						local j = i - 1
@@ -3279,6 +3300,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 				end
 			end
 
+			@native
 			local function it(): any
 				for i = n, 1, -1 do
 					local i0 = i - 1
@@ -3511,6 +3533,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 			end
 		end
 
+		@native
 		local function it(): any
 			for i = n, 1, -1 do
 				local i0 = i - 1
@@ -3676,6 +3699,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 			local prev_ents: { i53 }? = nil
 			local prev_row = 0
 
+			@native
 			local function it(): any
 				for j = n, 1, -1 do
 					local j0 = j - 1
@@ -3741,6 +3765,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 			local col3: Column? = nil
 
 			if n_ids == 3 then
+				@native
 				local function it(): any
 					for j = n, 1, -1 do
 						local j0 = j - 1
@@ -3820,6 +3845,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 			end
 			local col4: Column? = nil
 
+			@native
 			local function it(): any
 				for j = n, 1, -1 do
 					local j0 = j - 1
@@ -3986,6 +4012,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 			local prev_ents: { i53 }? = nil
 			local prev_row = 0
 
+			@native
 			local function it(): any
 				for j = n, 1, -1 do
 					local j0 = j - 1
@@ -4280,6 +4307,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 		local prev_ents: { i53 }? = nil
 		local prev_row = 0
 
+		@native
 		local function it(): any
 			for j = n, 1, -1 do
 				local j0 = j - 1
@@ -4428,6 +4456,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 	if n_ids == 2 and n_col_ks == 1 and n_df_ks == 1 and single_df_k == 2 and not has_wcs and check_pools == nil and without_pools == nil then
 		local col_id = ids[1]
 		local col: Column = if columns_map then (columns_map :: { [i53]: Column })[col_id] else NULL_ARRAY
+		@native
 		local function it(): any
 			while archetype do
 				for row = i, 1, -1 do
@@ -4484,6 +4513,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 		local col3: Column = if cm0 and pool3 == nil then cm0[id3] else NULL_ARRAY
 
 		if n_ids == 3 then
+			@native
 			local function it(): any
 				while archetype do
 					for row = i, 1, -1 do
@@ -4551,6 +4581,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 		end
 		local col4: Column = if cm0 and pool4 == nil then cm0[id4] else NULL_ARRAY
 
+		@native
 		local function it(): any
 			while archetype do
 				for row = i, 1, -1 do
@@ -4628,6 +4659,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 			end
 		end
 
+		@native
 		local function it(): any
 			while archetype do
 				for row = i, 1, -1 do
@@ -4779,6 +4811,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 			end
 		end
 
+		@native
 		local function it(): any
 			while archetype do
 				for row = i, 1, -1 do
@@ -5015,6 +5048,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 		end
 	end
 
+	@native
 	local function it(): any
 		while archetype do
 			for row = i, 1, -1 do
@@ -5109,6 +5143,7 @@ local function query_iter_df_init(query: query): () -> (i53, ...any)
 	return it
 end
 
+@native
 local function query_iter_init(query: QueryInner): () -> (number, ...any)
 	local world_query_iter_next
 
@@ -5130,11 +5165,14 @@ local function query_iter_init(query: QueryInner): () -> (number, ...any)
 
 	local ids_u = query.ids
 
-	local id0, id1, id2, id3, id4, id5, id6, id7, id8 = unpack(ids_u :: { Component })
+	-- Only the first nine ids select the iterator. Read the rest through tail_u.
+	local id0, id1, id2, id3, id4, id5, id6, id7, id8 =
+		ids_u[1], ids_u[2], ids_u[3], ids_u[4], ids_u[5], ids_u[6], ids_u[7], ids_u[8], ids_u[9]
 	local col0_u: Column, col1_u: Column, col2_u: Column, col3_u: Column
 	local col4_u: Column, col5_u: Column, col6_u: Column, col7_u: Column
 
 	if not id0 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -5208,6 +5246,7 @@ local function query_iter_init(query: QueryInner): () -> (number, ...any)
 	end
 
 	if not id1 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -5241,6 +5280,7 @@ local function query_iter_init(query: QueryInner): () -> (number, ...any)
 			return e, col0[row]
 		end
 	elseif not id2 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -5277,6 +5317,7 @@ local function query_iter_init(query: QueryInner): () -> (number, ...any)
 			return e, col0[row], col1[row]
 		end
 	elseif not id3 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -5316,6 +5357,7 @@ local function query_iter_init(query: QueryInner): () -> (number, ...any)
 			return e, col0[row], col1[row], col2[row]
 		end
 	elseif not id4 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -5358,6 +5400,7 @@ local function query_iter_init(query: QueryInner): () -> (number, ...any)
 			return e, col0[row], col1[row], col2[row], col3[row]
 		end
 	elseif not id5 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -5403,6 +5446,7 @@ local function query_iter_init(query: QueryInner): () -> (number, ...any)
 			return e, col0[row], col1[row], col2[row], col3[row], col4[row]
 		end
 	elseif not id6 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -5451,6 +5495,7 @@ local function query_iter_init(query: QueryInner): () -> (number, ...any)
 			return e, col0[row], col1[row], col2[row], col3[row], col4[row], col5[row]
 		end
 	elseif not id7 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -5502,6 +5547,7 @@ local function query_iter_init(query: QueryInner): () -> (number, ...any)
 			return e, col0[row], col1[row], col2[row], col3[row], col4[row], col5[row], col6[row]
 		end
 	elseif not id8 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -5556,14 +5602,14 @@ local function query_iter_init(query: QueryInner): () -> (number, ...any)
 			return e, col0[row], col1[row], col2[row], col3[row], col4[row], col5[row], col6[row], col7[row]
 		end
 	else
-		local output = {}
-		local ids_len = #ids_u
 		-- columns of ids 9..n in the current archetype, resolved once per archetype
-		local tail_len = ids_len - 8
-		local tail_u: { Column } = table.create(tail_len)
+		local tail_len = #ids_u - 8
+		local output = table.create(tail_len) :: Column
+		local tail_u = table.create(tail_len) :: { Column }
 		for i = 1, tail_len do
 			tail_u[i] = columns_map_u[ids_u[i + 8]]
 		end
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -5624,7 +5670,7 @@ local function query_iter_init(query: QueryInner): () -> (number, ...any)
 				output[i] = tail_u[i][row]
 			end
 
-			return e, col0[row], col1[row], col2[row], col3[row], col4[row], col5[row], col6[row], col7[row], unpack(output, 1, ids_len - 8)
+			return e, col0[row], col1[row], col2[row], col3[row], col4[row], col5[row], col6[row], col7[row], unpack(output, 1, tail_len)
 		end
 	end
 
@@ -5632,6 +5678,7 @@ local function query_iter_init(query: QueryInner): () -> (number, ...any)
 	return world_query_iter_next
 end
 
+@native
 local function query_iter(query): () -> (number, ...any)
 	local query_next = query.next
 	if not query_next then
@@ -5720,12 +5767,14 @@ local function query_cached_df(query: query)
 	table.insert(query_cache_on_create, observer_for_create)
 	table.insert(query_cache_on_delete, observer_for_delete)
 
+	@native
 	local function cached_query_iter()
 		return query_iter_df_init(query)
 	end
 
 	local eindex = world.entity_index
 
+	@native
 	local function cached_query_has(_, entity: i53): boolean
 		local r = entity_index_try_get_fast(eindex, entity)
 		if not r then
@@ -5784,13 +5833,15 @@ end
 local function query_cached(query: query)
 	local ids_u = query.ids
 
-	local id0, id1, id2, id3, id4, id5, id6, id7, id8 = unpack(ids_u)
+	-- Only the first nine ids select the iterator. Read the rest through tail_u.
+	local id0, id1, id2, id3, id4, id5, id6, id7, id8 =
+		ids_u[1], ids_u[2], ids_u[3], ids_u[4], ids_u[5], ids_u[6], ids_u[7], ids_u[8], ids_u[9]
 	-- A query without any term matches nothing and needs no observer.
 	local first = id0 or query.filter_with[1]
 	local col0_u: Column, col1_u: Column, col2_u: Column, col3_u: Column
 	local col4_u: Column, col5_u: Column, col6_u: Column, col7_u: Column
 	local tail_len = #ids_u - 8
-	local tail_u: { Column } = if tail_len > 0 then table.create(tail_len) else NULL_ARRAY
+	local tail_u: { Column } = if tail_len > 0 then table.create(tail_len) :: { Column } else NULL_ARRAY
 
 	local world_query_iter_next
 
@@ -5935,6 +5986,7 @@ local function query_cached(query: query)
 		query_cache_on_delete = on_delete
 	end
 
+	@native
 	local function cached_query_iter()
 		last_archetype_u = 1
 		local compatible_archetypes = compatible_archetypes_u
@@ -5999,6 +6051,7 @@ local function query_cached(query: query)
 	end
 
 	if not id0 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -6024,6 +6077,7 @@ local function query_cached(query: query)
 			return e
 		end
 	elseif not id1 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -6057,6 +6111,7 @@ local function query_cached(query: query)
 			return e, col0[row]
 		end
 	elseif not id2 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -6093,6 +6148,7 @@ local function query_cached(query: query)
 			return e, col0[row], col1[row]
 		end
 	elseif not id3 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -6132,6 +6188,7 @@ local function query_cached(query: query)
 			return e, col0[row], col1[row], col2[row]
 		end
 	elseif not id4 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -6174,6 +6231,7 @@ local function query_cached(query: query)
 			return e, col0[row], col1[row], col2[row], col3[row]
 		end
 	elseif not id5 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -6219,6 +6277,7 @@ local function query_cached(query: query)
 			return e, col0[row], col1[row], col2[row], col3[row], col4[row]
 		end
 	elseif not id6 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -6267,6 +6326,7 @@ local function query_cached(query: query)
 			return e, col0[row], col1[row], col2[row], col3[row], col4[row], col5[row]
 		end
 	elseif not id7 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -6318,6 +6378,7 @@ local function query_cached(query: query)
 			return e, col0[row], col1[row], col2[row], col3[row], col4[row], col5[row], col6[row]
 		end
 	elseif not id8 then
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -6372,8 +6433,8 @@ local function query_cached(query: query)
 			return e, col0[row], col1[row], col2[row], col3[row], col4[row], col5[row], col6[row], col7[row]
 		end
 	else
-		local output = {}
-		local ids_len = #ids_u
+		local output = table.create(tail_len) :: Column
+		@native
 		function world_query_iter_next(): any
 			local entities = entities_u
 			local e = entities[i_u]
@@ -6434,12 +6495,13 @@ local function query_cached(query: query)
 				output[i] = tail_u[i][row]
 			end
 
-			return e, col0[row], col1[row], col2[row], col3[row], col4[row], col5[row], col6[row], col7[row], unpack(output, 1, ids_len - 8)
+			return e, col0[row], col1[row], col2[row], col3[row], col4[row], col5[row], col6[row], col7[row], unpack(output, 1, tail_len)
 		end
 	end
 
 	local eindex = world.entity_index :: entityindex
 
+	@native
 	local function cached_query_has(_, entity): boolean
 		local r = entity_index_try_get_fast(eindex, entity)
 		if not r then
@@ -6483,6 +6545,7 @@ local function query_cached(query: query)
 	return cached_query
 end
 
+@native
 local function query_has(query: QueryInner, entity: i53)
 	local world = (query::any).world :: world
 	local r = entity_index_try_get(world.entity_index, entity)
@@ -6533,6 +6596,7 @@ Query.sort = query_sort
 Query.cached = query_cached
 Query.has = query_has
 
+@native
 local function world_query(world: World, ...)
 	local ids = { ... }
 
@@ -6555,7 +6619,7 @@ local function world_each(world: world, id: i53): () -> i53
 		local entities = sparse.entities
 		local n = sparse.size
 
-		return function(): i53
+		return @native function(): i53
 			local i = n - 1
 			n = i
 			if i < 0 then
@@ -6577,7 +6641,7 @@ local function world_each(world: world, id: i53): () -> i53
 	local entities = archetype.entities
 	local row = #entities
 
-	return function()
+	return @native function()
 		local entity = entities[row]
 		while not entity do
 			archetype_id = next(records, archetype_id) :: number
@@ -6601,13 +6665,11 @@ end
 local function DEBUG_BULK_ID_IS_DONT_FRAGMENT(world: world, ids: { i53 })
 	for _, id in ids do
 		if id_record_ensure(world, id).sparse then
-			local why = [[
+			local why = string.format([[
 				You tried to pass a DontFragment id to jecs.bulk_insert. This is
 				strictly forbidden because bulk_insert is for moving an entity to an
 				archetype in one move. Use world:add or world:set for (%s)
-        	]]
-
-			why = why:format(WORLD_GET(world, id, EcsName) or tostring(id))
+			]], tostring(WORLD_GET(world, id, EcsName) or id))
 
 			error(why, 3)
 		end
@@ -6674,10 +6736,10 @@ local function bulk_insert_plan(world: world, from: archetype, ids: { i53 }, n: 
 		-- owned only: an id inherited through IsA is not on the entity itself
 		local from_columns_map = from.owned_columns_map
 		local flags = table.create(n) :: { boolean? }
-		local types = table.clone(from.types)
+		local merged_types = table.clone(from.types)
 		for i = 1, n do
 			local id = ids[i]
-			local at = find_insert(types :: { number }, id :: number)
+			local at = find_insert(merged_types :: { number }, id :: number)
 			if at == -1 then
 				flags[i] = true
 				continue
@@ -6688,9 +6750,9 @@ local function bulk_insert_plan(world: world, from: archetype, ids: { i53 }, n: 
 				-- exist yet; the destination archetype needs it anyway.
 				local idr_wc = id_record_ensure(world, ECS_PAIR(first, EcsWildcard))
 				if bit32.btest(idr_wc.flags, ECS_ID_IS_EXCLUSIVE) then
-					for j, other in types do
+					for j, other in merged_types do
 						if ECS_IS_PAIR(other) and ECS_PAIR_FIRST(other) == first then
-							table.remove(types, j)
+							table.remove(merged_types, j)
 							if j < at then
 								at -= 1
 							end
@@ -6710,7 +6772,7 @@ local function bulk_insert_plan(world: world, from: archetype, ids: { i53 }, n: 
 					end
 				end
 			end
-			table.insert(types, at, id)
+			table.insert(merged_types, at, id)
 			flags[i] = false
 		end
 		-- an id the entity had, displaced and then re-added by the same call, was
@@ -6722,13 +6784,13 @@ local function bulk_insert_plan(world: world, from: archetype, ids: { i53 }, n: 
 		end
 		if replaced then
 			for j = #replaced, 1, -1 do
-				if table.find(types, replaced[j]) then
+				if table.find(merged_types, replaced[j]) then
 					table.remove(replaced, j)
 				end
 			end
 		end
 		exists = flags
-		dst_types = types
+		dst_types = merged_types
 	end
 
 	local plan: bulk_plan = {
@@ -6743,6 +6805,7 @@ local function bulk_insert_plan(world: world, from: archetype, ids: { i53 }, n: 
 	return plan
 end
 
+@native
 local function ecs_bulk_insert(world: world, entity: i53, ids: { i53 }, values: { any })
 	if world.debug then
 		DEBUG_BULK_ID_IS_DONT_FRAGMENT(world, ids)
@@ -6892,6 +6955,7 @@ local function bulk_remove_plan(world: world, from: archetype, ids: { i53 }, n: 
 	return plan
 end
 
+@native
 local function ecs_bulk_remove(world: world, entity: i53, ids: { i53 })
 	local entity_index = world.entity_index
 	local r = entity_index_try_get(entity_index, entity)
@@ -7018,6 +7082,7 @@ local function world_new(DEBUG: boolean?)
 		return r
 	end
 
+	@native
 	local function inner_archetype_move(
 		entity: i53,
 		dst: archetype,
@@ -7145,6 +7210,7 @@ local function world_new(DEBUG: boolean?)
 		return to, idr
 	end
 
+	@native
 	local function world_set(world: world, entity: i53, id: i53, data): ()
 		local record = entity_index_try_get_unsafe(entity)
 		if not record then
@@ -7261,6 +7327,7 @@ local function world_new(DEBUG: boolean?)
 		end
 	end
 
+	@native
 	local function world_add(world: world, entity: i53, id: i53): ()
 		local record = entity_index_try_get_unsafe(entity :: number)
 		if not record then
@@ -7437,6 +7504,7 @@ local function world_new(DEBUG: boolean?)
 	end
 
 	-- Callers check record.df first, which implies df_enabled.
+	@native
 	local function fetch_sparse(id: i53, entity: i53): any
 		local idr = component_index[id]
 		if not idr then
@@ -7471,6 +7539,7 @@ local function world_new(DEBUG: boolean?)
 		return v
 	end
 
+	@native
 	local function fetch_any(id: i53, entity: i53, record: record, columns_map: { [i53]: Column }, row: number): any
 		local column = columns_map[id]
 		if column then
@@ -7483,6 +7552,7 @@ local function world_new(DEBUG: boolean?)
 		return nil
 	end
 
+	@native
 	local function world_get(world: world, entity: i53,
 		a: i53, b: i53?, c: i53?, d: i53?, e: i53?): ...any
 		-- entity_index_try_get_unsafe written out: the inliner leaves moves and jumps behind
@@ -7537,7 +7607,7 @@ local function world_new(DEBUG: boolean?)
 			local dispatch
 			if hook == EcsOnRemove then
 				dispatch = function(entity, id, delete)
-					for _, listener in listeners_by_id[component] :: { any } do
+					for _, listener in listeners_by_id[component] do
 						listener(entity, id, delete)
 					end
 				end
@@ -7598,6 +7668,7 @@ local function world_new(DEBUG: boolean?)
 
 	-- world:has in a world with DontFragment ids: an id missing from the columns can
 	-- still be in a pool.
+	@native
 	local function world_has_sparse(world: world, entity: i53, columns_map: { [i53]: Column },
 		a: i53, b: i53?, c: i53?, d: i53?, e: i53?): boolean
 
@@ -7629,6 +7700,7 @@ local function world_new(DEBUG: boolean?)
 			(d == nil or dont_fragment_has(world, columns_map, entity, d))
 	end
 
+	@native
 	local function world_has(world: world, entity: i53,
 		a: i53, b: i53?, c: i53?, d: i53?, e: i53?): boolean
 
@@ -7671,6 +7743,7 @@ local function world_new(DEBUG: boolean?)
 		return false
 	end
 
+	@native
 	local function world_target(world: world, entity: i53, relation: i53, index: number?): i53?
 		local record = entity_index_try_get_unsafe(entity)
 		if not record then
@@ -7733,6 +7806,7 @@ local function world_new(DEBUG: boolean?)
 		return world_target(world, entity, EcsChildOf, 0)
 	end
 
+	@native
 	local function world_remove(world: world, entity: i53, id: i53)
 		local record = entity_index_try_get_unsafe(entity)
 		if not record then
@@ -7802,6 +7876,7 @@ local function world_new(DEBUG: boolean?)
 		end
 	end
 
+	@native
 	local function world_delete(world: world, entity: i53)
 		local record = entity_index_try_get_unsafe(entity)
 		if not record then
@@ -7814,9 +7889,9 @@ local function world_new(DEBUG: boolean?)
 			local tgt = ECS_PAIR(EcsWildcard, entity)
 			local rel = ECS_PAIR(entity, EcsWildcard)
 
-			local idr_t = component_index[tgt]
-			local idr = component_index[entity]
-			local idr_r = component_index[rel]
+			local idr_t: componentrecord? = component_index[tgt]
+			local idr: componentrecord? = component_index[entity]
+			local idr_r: componentrecord? = component_index[rel]
 
 			if not (idr or idr_t or idr_r) then
 				-- nothing refers to this index any more, skip the lookups next time
@@ -7848,21 +7923,21 @@ local function world_new(DEBUG: boolean?)
 
 			if idr then
 				if bit32.btest(idr.flags, ECS_ID_MARKED_FOR_DELETE) then
-					idr = nil :: any
+					idr = nil
 				else
 					idr.flags = bit32.bor(idr.flags, ECS_ID_MARKED_FOR_DELETE)
 				end
 			end
 			if idr_t then
 				if bit32.btest(idr_t.flags, ECS_ID_MARKED_FOR_DELETE) then
-					idr_t = nil :: any
+					idr_t = nil
 				else
 					idr_t.flags = bit32.bor(idr_t.flags, ECS_ID_MARKED_FOR_DELETE)
 				end
 			end
 			if idr_r then
 				if bit32.btest(idr_r.flags, ECS_ID_MARKED_FOR_DELETE) then
-					idr_r = nil :: any
+					idr_r = nil
 				else
 					idr_r.flags = bit32.bor(idr_r.flags, ECS_ID_MARKED_FOR_DELETE)
 				end
@@ -7873,11 +7948,11 @@ local function world_new(DEBUG: boolean?)
 			if df_enabled then
 				if idr and idr.sparse then
 					dont_fragment_delete_component(entity, idr)
-					idr = nil :: any
+					idr = nil
 				end
 				if idr_r and idr_r.sparse then
 					dont_fragment_delete_relation(rel, idr_r)
-					idr_r = nil :: any
+					idr_r = nil
 				end
 				if idr_t and idr_t.dont_fragment_pairs then
 					dont_fragment_delete_target(idr_t)
@@ -8274,6 +8349,7 @@ local function world_new(DEBUG: boolean?)
 		idr_t.dont_fragment_pairs = nil
 	end
 
+	@native
 	local function world_entity(world: world, entity: i53?): i53
 		local sparse_array = eindex_sparse_array
 		local dense_array = eindex_dense_array
@@ -8318,6 +8394,7 @@ local function world_new(DEBUG: boolean?)
 		return id
 	end
 
+	@native
 	local function world_clear(world: world, entity: i53)
 		local record = entity_index_try_get_unsafe(entity)
 		if not record then
@@ -8357,6 +8434,7 @@ local function world_new(DEBUG: boolean?)
 		return dense ~= 0 and dense <= entity_index.alive_count
 	end
 
+	@native
 	local function world_contains(world: world, entity: i53): boolean
 		local r = eindex_sparse_array[ECS_ID(entity)]
 		if not r then
@@ -8446,7 +8524,7 @@ local function world_new(DEBUG: boolean?)
 
 	if DEBUG then
 		-- Debug checks are DEBUG_ prefixed so they can be grepped and read as the API's invariants without reading the implementation.
-		local DEBUG_DELETING_ENTITY
+		local DEBUG_DELETING_ENTITY: i53?
 		local function DEBUG_IS_DELETING_ENTITY(entity: i53)
 			if DEBUG_DELETING_ENTITY == entity then
 				error([[
@@ -8718,11 +8796,11 @@ return {
 	is_tag = (ecs_is_tag :: any) :: <T>(World, Component<T>) -> boolean,
 
 	--- OnAdd Hook to detect added components (see more how_to/110_hooks.luau)
-	OnAdd = (EcsOnAdd :: any) :: Component<<T>(entity: Entity, id: Id<T>, data: T) -> ()>,
+	OnAdd = (EcsOnAdd :: any) :: Component<<T>(entity: Entity, id: Id<T>, data: T, oldArchetype: Archetype) -> ()>,
 	--- OnRemove Hook to detect removed components (see more how_to/110_hooks.luau)
 	OnRemove = (EcsOnRemove :: any) :: Component<<T>(entity: Entity, id: Id<T>, delete: boolean?) -> ()>,
 	--- OnChange Hook to detect mutations (see more how_to/110_hooks.luau)
-	OnChange = (EcsOnChange :: any) :: Component<<T>(entity: Entity, id: Id<T>, data: T) -> ()>,
+	OnChange = (EcsOnChange :: any) :: Component<<T>(entity: Entity, id: Id<T>, data: T, oldArchetype: Archetype) -> ()>,
 	--- Relationship to define the parent of an entity
 	ChildOf = (EcsChildOf :: any) :: Entity<nil>,
 	--- This marks an ID as a component and can therefore have data (see more how_to/010_how_components_work.luau)

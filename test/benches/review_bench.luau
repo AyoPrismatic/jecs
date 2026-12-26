@@ -1,4 +1,5 @@
---!nocheck
+--!strict
+--!optimize 2
 -- A/B benchmark: the untouched upstream jecs (BASELINE) against the working
 -- tree's src/jecs.luau (CURRENT), loaded side by side and run alternately.
 --
@@ -22,9 +23,10 @@ if not ok then
 end
 local current = require("../../src/jecs")
 
+type Library = typeof(current)
 local N = 2 ^ 15
 
-local function components(world, n)
+local function components(world: current.World, n: number): { current.Component }
 	local out = {}
 	for i = 1, n do
 		out[i] = world:component()
@@ -32,8 +34,8 @@ local function components(world, n)
 	return out
 end
 
-local function entities(world, n)
-	local out = table.create(n)
+local function entities(world: current.World, n: number): { current.Entity }
+	local out = table.create(n) :: { current.Entity }
 	for i = 1, n do
 		out[i] = world:entity()
 	end
@@ -43,7 +45,7 @@ end
 -- Each workload: function(jecs) -> run, where run() returns the elapsed seconds
 -- of the measured part only.
 local workloads = {}
-local function W(name, setup)
+local function W(name: string, setup: (Library) -> () -> number)
 	table.insert(workloads, { name = name, setup = setup })
 end
 
@@ -93,7 +95,7 @@ W("add new tag x4", function(jecs)
 	end
 end)
 
-local function populated(jecs, ncomp)
+local function populated(jecs: Library, ncomp: number)
 	local world = jecs.world()
 	local c = components(world, ncomp)
 	local es = entities(world, N)
@@ -238,7 +240,7 @@ W("clear", function(jecs)
 end)
 
 -- 10 data components spread over 8 archetypes (by 3 tags)
-local function query_world(jecs)
+local function query_world(jecs: Library)
 	local world = jecs.world()
 	local c = components(world, 10)
 	local tags = { world:entity(), world:entity(), world:entity() }
@@ -258,7 +260,7 @@ end
 
 -- Uncached queries are rebuilt for every pass, as systems usually do (this
 -- includes archetype matching); cached queries are built once outside the timer.
-local function Q(name, build)
+local function Q(name: string, build: (current.World, { current.Component }, { current.Entity }) -> any)
 	W(name, function(jecs)
 		local world, c, tags = query_world(jecs)
 		local cached = string.find(name, "cached", 1, true) ~= nil
@@ -274,37 +276,37 @@ local function Q(name, build)
 	end)
 end
 
-Q("query 1 term x4", function(world, c)
+Q("query 1 term x4", function(world: current.World, c)
 	return world:query(c[1])
 end)
-Q("query 3 terms x4", function(world, c)
+Q("query 3 terms x4", function(world: current.World, c)
 	return world:query(c[1], c[2], c[3])
 end)
-Q("query 8 terms x4", function(world, c)
+Q("query 8 terms x4", function(world: current.World, c)
 	return world:query(c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8])
 end)
-Q("query 10 terms x4", function(world, c)
+Q("query 10 terms x4", function(world: current.World, c)
 	return world:query(c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10])
 end)
-Q("query 3 terms without x4", function(world, c, tags)
+Q("query 3 terms without x4", function(world: current.World, c, tags)
 	return world:query(c[1], c[2], c[3]):without(tags[1])
 end)
-Q("query 3 terms with x4", function(world, c, tags)
+Q("query 3 terms with x4", function(world: current.World, c, tags)
 	return world:query(c[1], c[2], c[3]):with(tags[2])
 end)
-Q("cached 1 term x4", function(world, c)
+Q("cached 1 term x4", function(world: current.World, c)
 	return world:query(c[1]):cached()
 end)
-Q("cached 3 terms x4", function(world, c)
+Q("cached 3 terms x4", function(world: current.World, c)
 	return world:query(c[1], c[2], c[3]):cached()
 end)
-Q("cached 8 terms x4", function(world, c)
+Q("cached 8 terms x4", function(world: current.World, c)
 	return world:query(c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8]):cached()
 end)
-Q("cached 10 terms x4", function(world, c)
+Q("cached 10 terms x4", function(world: current.World, c)
 	return world:query(c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10]):cached()
 end)
-Q("cached 3 terms without x4", function(world, c, tags)
+Q("cached 3 terms without x4", function(world: current.World, c, tags)
 	return world:query(c[1], c[2], c[3]):without(tags[1]):cached()
 end)
 

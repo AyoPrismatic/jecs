@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 --[[
 	One common occurrence in games is the churn of entities with the same set of
 	components. For example, when a projectile is destroyed, it spawns another, and

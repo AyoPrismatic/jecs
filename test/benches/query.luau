@@ -1,6 +1,5 @@
+--!strict
 --!optimize 2
---!native
-
 local testkit = require("@modules/testkit")
 local BENCH, START = testkit.benchmark()
 local function TITLE(title: string)
@@ -107,7 +106,7 @@ end
 
 do
 	TITLE(testkit.color.white_underline("Mirror query"))
-	local ecs = mirror.World.new() :: jecs.World
+	local ecs = mirror.world()
 	do
 		TITLE("one component in common")
 

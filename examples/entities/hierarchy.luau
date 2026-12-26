@@ -1,31 +1,27 @@
+--!strict
+--!optimize 2
 local jecs = require("@jecs")
 local pair = jecs.pair
 local ChildOf = jecs.ChildOf
-local world = jecs.World.new()
+local world = jecs.world()
 
-local Name = world:component()
-local Position = world:component()
-local Star = world:component()
-local Planet = world:component()
-local Moon = world:component()
-
-local Vector3
+type Point = { X: number, Y: number, Z: number }
+local Vector3 = {}
 do
-	Vector3 = {}
 	Vector3.__index = Vector3
 
-	function Vector3.new(x, y, z)
+	function Vector3.new(x: number?, y: number?, z: number?)
 		x = x or 0
 		y = y or 0
 		z = z or 0
 		return setmetatable({ X = x, Y = y, Z = z }, Vector3)
 	end
 
-	function Vector3.__add(left, right)
+	function Vector3.__add(left: Point, right: Point)
 		return Vector3.new(left.X + right.X, left.Y + right.Y, left.Z + right.Z)
 	end
 
-	function Vector3.__mul(left, right)
+	function Vector3.__mul(left: Point, right: Point | number)
 		if typeof(right) == "number" then
 			return Vector3.new(left.X * right, left.Y * right, left.Z * right)
 		end
@@ -36,8 +32,14 @@ do
 	Vector3.zero = Vector3.new()
 end
 
-local function path(entity)
-	local str = world:get(entity, Name)
+local Name = world:component() :: jecs.Entity<string>
+local Position = world:component() :: jecs.Entity<typeof(Vector3.one)>
+local Star = world:component()
+local Planet = world:component()
+local Moon = world:component()
+
+local function path(entity: jecs.Entity)
+	local str = assert(world:get(entity, Name))
 	local parent
 	while true do
 		parent = world:parent(entity)
@@ -45,13 +47,13 @@ local function path(entity)
 			break
 		end
 		entity = parent
-		str = world:get(parent, Name) .. "/" .. str
+		str = assert(world:get(parent, Name)) .. "/" .. str
 	end
 	return str
 end
 
-local function iterate(entity, parent)
-	local p = world:get(entity, Position)
+local function iterate(entity: jecs.Entity, parent: Point)
+	local p = assert(world:get(entity, Position))
 	local actual = p + parent
 	print(path(entity))
 	print(`\{{actual.X}, {actual.Y}, {actual.Z}}`)

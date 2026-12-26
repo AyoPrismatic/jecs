@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local ReplicatedStorage = require("@game/ReplicatedStorage")
 local RunService = require("@game/RunService")
 local UI_Context = require(ReplicatedStorage.UI_Context)

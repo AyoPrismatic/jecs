@@ -1,3 +1,7 @@
+--!strict
+--!optimize 2
+local jecs = require("@jecs")
+
 local function dbg_info(n: number): any
 	return debug.info(n, "s")
 end
@@ -21,88 +25,64 @@ local function ASSERT<T>(v: T, msg: string)
 	throw(msg)
 end
 
-local function runtime_lints_add(world)
-	local function get_name(id)
-		return world_get_one_inline(world, id, EcsName)
+-- Capture this world's methods before installing the diagnostic wrappers.
+-- In particular, name lookup must bypass the get wrapper.
+local function runtime_lints_add(world: jecs.World)
+	type Methods = {
+		set: (jecs.World, jecs.Entity<any>, jecs.Id, any) -> (),
+		add: (jecs.World, jecs.Entity<any>, jecs.Id, any?) -> (),
+		get: (jecs.World, jecs.Entity<any>, ...jecs.Id) -> ...any,
+	}
+	local methods = world :: Methods
+	local set, add, get = methods.set, methods.add, methods.get
+
+	local function get_name(id: jecs.Id): string
+		return get(world, id, jecs.Name) or tostring(id)
 	end
 
-	local function bname(id): string
-		local name: string
-		if ECS_IS_PAIR(id) then
-			local first = get_name(world, ecs_pair_first(world, id))
-			local second = get_name(world, ecs_pair_second(world, id))
-			name = `pair({first}, {second})`
-		else
-			return get_name(world, id)
+	local function bname(id: jecs.Id): string
+		if jecs.IS_PAIR(id) then
+			local first = get_name(jecs.pair_first(world, id))
+			local second = get_name(jecs.pair_second(world, id))
+			return `pair({first}, {second})`
 		end
-		if name then
-			return name
-		else
-			return `${id}`
-		end
+		return get_name(id)
 	end
 
-	local function ID_IS_TAG(world: World, id)
-		if ECS_IS_PAIR(id) then
-			id = ecs_pair_first(world, id)
-		end
-		return not world_has_one_inline(world, id, EcsComponent)
-	end
-
-	World.query = function(world: World, ...)
-		ASSERT((...), "Requires at least a single component")
-		return world_query(world, ...)
-	end
-
-	World.set = function(world: World, entity: i53, id: i53, value: any): ()
-		local is_tag = ID_IS_TAG(world, id)
-		if is_tag and value == nil then
-			local _1 = bname(world, entity)
-			local _2 = bname(world, id)
-			local why = "cannot set component value to nil"
-			throw(why)
-			return
-		elseif value ~= nil and is_tag then
-			local _1 = bname(world, entity)
-			local _2 = bname(world, id)
-			local why = `cannot set a component value because {_2} is a tag`
-			why ..= `\n[jecs] note: consider using "world:add({_1}, {_2})" instead`
-			throw(why)
+	methods.set = function(self, entity, id, value)
+		if jecs.is_tag(self, id) then
+			if value == nil then
+				throw("cannot set component value to nil")
+			else
+				local name = bname(id)
+				throw(`cannot set a component value because {name} is a tag. Use world:add({bname(entity)}, {name}) instead`)
+			end
 			return
 		end
-
-		world_set(world, entity, id, value)
+		set(self, entity, id, value)
 	end
 
-	World.add = function(world: World, entity: i53, id: i53, value: any)
+	methods.add = function(self, entity, id, value)
 		if value ~= nil then
-			local _1 = bname(world, entity)
-			local _2 = bname(world, id)
-			throw("You provided a value when none was expected. " .. `Did you mean to use "world:add({_1}, {_2})"`)
+			throw(`You provided a value when none was expected. Did you mean to use world:add({bname(entity)}, {bname(id)})?`)
 		end
-
-		world_add(world, entity, id)
+		add(self, entity, id)
 	end
 
-	World.get = function(world: World, entity: i53, ...)
+	methods.get = function(self, entity, ...)
 		local length = select("#", ...)
 		ASSERT(length < 5, "world:get does not support more than 4 components")
-		local _1
 		for i = 1, length do
 			local id = select(i, ...)
-			local id_is_tag = not world_has(world, id, EcsComponent)
-			if id_is_tag then
-				local name = get_name(world, id)
-				if not _1 then
-					_1 = get_name(world, entity)
-				end
-				throw(
-					`cannot get (#{i}) component {name} value because it is a tag.`
-						.. `\n[jecs] note: If this was intentional, use "world:has({_1}, {name}) instead"`
-				)
+			if jecs.is_tag(self, id) then
+				local name = bname(id)
+				throw(`cannot get (#{i}) component {name} because it is a tag. Use world:has({bname(entity)}, {name}) instead`)
 			end
 		end
-
-		return world_get(world, entity, ...)
+		return get(self, entity, ...)
 	end
+
+	return world
 end
+
+return runtime_lints_add

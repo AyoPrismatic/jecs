@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 --[[
 	Filters are extensions to queries which allow you to select entities from
 	a more complex pattern but you don't actually care about the component values.

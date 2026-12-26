@@ -1,7 +1,5 @@
---!native
---!optimize 2
 --!strict
-
+--!optimize 2
 local Spring_Vector3 = require("./vector3")
 
 export type Spring = {
@@ -71,6 +69,7 @@ local function axisAngleDiff(c0: CFrame, c1: CFrame)
 	return axis.Unit*angle
 end
 
+@native
 local function rotation_step(spring: Spring_Rotation, dt: number): CFrame
 	debug.profilebegin("rotation")
 	local d = spring.d
@@ -152,7 +151,7 @@ local function create(d: number, f: number, origo: CFrame, goal: CFrame): Spring
 			f = f,
 			g = goal.Position,
 			p = origo.Position,
-			v = Vector3.zero,
+			v = vector.create(0, 0, 0),
 		},
 		rotation = {
 			d = d,

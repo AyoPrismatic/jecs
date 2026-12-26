@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 --[[
 	Component inheritance lets one component behave like another component.
 	In jecs this is expressed with the built-in IsA relationship:

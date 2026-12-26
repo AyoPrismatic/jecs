@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 --[[
 	Queries enable games to quickly find entities that satisfies provided conditions.
 	In jecs, queries can do anything from returning entities that match a simple

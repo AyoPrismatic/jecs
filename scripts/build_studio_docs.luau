@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- Copies all docs related files into a dist folder with all aliases resolved to relative require paths
 local fs = zune.fs
 local stdpath = fs.path
@@ -21,7 +22,7 @@ local output = "studio_docs"
 
 local function traverse(
 	dir: string,
-	fn: (name: string, path: string, local_path: string, metadata: Metadata) -> (),
+	fn: (name: string, path: string, local_path: string, metadata: { kind: string }) -> (),
 	start_name: string?
 )
 	local local_name = start_name or stdpath.basename(dir)

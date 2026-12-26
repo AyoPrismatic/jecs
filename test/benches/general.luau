@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local jecs = require("@jecs")
 local testkit = require("@modules/testkit")
 
@@ -38,7 +40,7 @@ do
 	local world = jecs.world()
 	local A = world:component()
 
-	local entities = table.create(N)
+	local entities = table.create(N) :: { jecs.Entity }
 
 	for i = 1, N do
 		entities[i] = world:entity()
@@ -72,7 +74,7 @@ do
 	local world = jecs.world()
 	local A = world:component()
 
-	local entities = table.create(N)
+	local entities = table.create(N) :: { jecs.Entity }
 
 	for i = 1, N do
 		entities[i] = world:entity()
@@ -108,7 +110,7 @@ do
 	local B = world:component()
 	local C = world:component()
 	local D = world:component()
-	local entities = table.create(N)
+	local entities = table.create(N) :: { jecs.Entity }
 
 	for i = 1, N do
 		entities[i] = world:entity()
@@ -152,7 +154,7 @@ do
 		local B = world:component()
 		local C = world:component()
 		local D = world:component()
-		local entities = table.create(N)
+		local entities = table.create(N) :: { jecs.Entity }
 
 		for i = 1, N do
 			local ent = world:entity()

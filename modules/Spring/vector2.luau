@@ -1,9 +1,5 @@
---!native
---!optimize 2
 --!strict
-
-local Spring_Vector3 = require("./vector3")
-
+--!optimize 2
 export type Spring = {
 	type: "Vector2",
 	d: number,
@@ -26,6 +22,7 @@ local function create(d: number, f: number, origo: Vector2, goal: Vector2): Spri
 	}
 end
 
+@native
 local function step(spring: Spring, dt: number): Vector3
 	debug.profilebegin("Vector2 Linear Spring")
 
@@ -142,8 +139,14 @@ local function step(spring: Spring, dt: number): Vector3
 	return p
 end
 
+local function can_sleep(spring: Spring): boolean
+	local p, g = spring.p, spring.g
+	local dx, dy = p.X - g.X, p.Y - g.Y
+	return spring.v:Dot(spring.v) <= 1e-2^2 and dx * dx + dy * dy <= (1/3840)^2
+end
+
 return {
 	create = create,
 	step = step,
-	can_sleep = Vector3_Spring.can_sleep,
+	can_sleep = can_sleep,
 }

@@ -1,7 +1,5 @@
---!native
---!optimize 2
 --!strict
-
+--!optimize 2
 local ImRect       = require("../module")
 local templates    = require("../templates")
 local themes       = require("../themes")

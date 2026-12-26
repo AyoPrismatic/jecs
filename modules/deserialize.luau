@@ -1,8 +1,10 @@
+--!strict
+--!optimize 2
 local jecs = require("@jecs")
 
-local function ecs_ensure_entity(world: jecs.World, id: jecs.Entity<any>, ctx: {[jecs.Entity<any>]: jecs.Entity<any>})
-	local e = 0
+type Context = { [jecs.Entity<any>]: jecs.Entity<any> }
 
+local function ecs_ensure_entity(world: jecs.World, id: jecs.Entity<any>, ctx: Context): jecs.Entity<any>
 	local ser_id = id
 
 	local deser_id = ctx[ser_id]
@@ -29,12 +31,10 @@ local function ecs_ensure_entity(world: jecs.World, id: jecs.Entity<any>, ctx: {
 		ctx[ser_id] = deser_id
 	end
 
-	e = deser_id
-
-	return e
+	return deser_id
 end
 
-local function ecs_deser_pairs(world: jecs.World, rel, tgt, ctx)
+local function ecs_deser_pairs(world: jecs.World, rel: jecs.Entity<any>, tgt: jecs.Entity<any>, ctx: Context)
 	rel = ecs_ensure_entity(world, rel, ctx)
 	tgt = ecs_ensure_entity(world, tgt, ctx)
 

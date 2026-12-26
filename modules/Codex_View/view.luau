@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local ImRect          = require("../ImRect/module")
 local themes          = require("../ImRect/themes")
 local button_widget   = require("../ImRect/widgets/button")
@@ -70,6 +72,7 @@ local function format_bytes(n: number): string
 	return string.format("%.2f GB", n / (1024 * 1024 * 1024))
 end
 
+@native
 local function fnv1a(s: string): number
 	local h = 2166136261
 	for i = 1, #s do

@@ -1,7 +1,5 @@
---!native
---!optimize 2
 --!strict
-
+--!optimize 2
 export type Spring = {
 	type: "number",
 	d: number,
@@ -24,6 +22,7 @@ local function create(d: number, f: number, origo: number, goal: number): Spring
 	}
 end
 
+@native
 local function step(spring: Spring, dt: number): number
 	debug.profilebegin("Vector3 Linear Spring")
 

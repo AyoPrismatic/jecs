@@ -1,4 +1,5 @@
-
+--!strict
+--!optimize 2
 local Capture = require("./capture")
 local Treemap = require("./treemap")
 local View    = require("./view")

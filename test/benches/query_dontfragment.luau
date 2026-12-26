@@ -1,6 +1,5 @@
+--!strict
 --!optimize 2
---!native
-
 local jecs = require("@jecs")
 local testkit = require("@modules/testkit")
 local color = testkit.color

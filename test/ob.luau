@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local jecs = require("@jecs")
 local testkit = require("@modules/testkit")
 local test = testkit.test()

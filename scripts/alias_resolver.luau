@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local fs = zune.fs
 local stdpath = fs.path
 
@@ -194,7 +196,7 @@ local function build_resolver(
 	fs_root: FsDirNode,
 	aliases: { [string]: string }
 ): (path: string, from: string) -> string?
-	local alias_nodes = {}
+	local alias_nodes: { [string]: FsNode } = {}
 	for alias, path in aliases do
 		local node = path_to_node(fs_root, path)
 		if not node then

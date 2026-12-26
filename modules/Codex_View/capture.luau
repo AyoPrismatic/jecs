@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local SceneAnalysisService = game:GetService("SceneAnalysisService")
 local HttpService = game:GetService("HttpService")
 local ServerStorage = game:GetService("ServerStorage")
@@ -52,7 +54,7 @@ local function entry_from_table(t: { [any]: any }): Entry?
 		return { path = path, bytes = bytes }
 	end
 
-	local inst = t.Script or t.Instance or t.Object
+	local inst: unknown = t.Script or t.Instance or t.Object
 	if bytes and typeof(inst) == "Instance" then
 		return { path = inst:GetFullName(), bytes = bytes }
 	end

@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 --[[
 	Relationships makes it possible to describe entity graphs natively in ECS.
 
@@ -119,6 +121,10 @@ world:add(e, pair(jecs.ChildOf, Position))
 
 -- Query for entities with Eats relationship and get the data
 for entity, eats_data in world:query(pair(Eats, Apples)) do
+	-- Bob has the pair through add(), without an amount.
+	if eats_data == nil then
+		continue
+	end
 	print(`Entity {entity} eats apples: amount = {eats_data.amount}`)
 end
 

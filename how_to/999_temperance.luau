@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 -- These notes are my thoughts jotted down from having experienced these
 -- problems myself and gathered insights from many admired individuals such as
 -- Sander Mertens, Ryan Fleury, Jonathon Blow, Benjamin Saunders and many more...

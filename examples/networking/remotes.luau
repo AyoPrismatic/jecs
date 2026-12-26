@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local ReplicatedStorage = require("@game/ReplicatedStorage")
 local types = require("./types")
 

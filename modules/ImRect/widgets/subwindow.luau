@@ -1,7 +1,5 @@
---!native
---!optimize 2
 --!strict
-
+--!optimize 2
 local UserInputService = game:GetService("UserInputService")
 
 local ImRect    = require("../module")

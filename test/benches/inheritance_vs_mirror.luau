@@ -1,6 +1,5 @@
+--!strict
 --!optimize 2
---!native
-
 local jecs = require("@jecs")
 local mirror = require("@mirror")
 local testkit = require("@modules/testkit")
@@ -14,10 +13,19 @@ end
 local N = 2 ^ 12
 local REPS = 100
 
-local function run(lib, label: string)
+-- The mirror need only expose the operations used below. Its private
+-- component records and metadata can differ from this fork.
+type Library = {
+	read world: (boolean?) -> unknown,
+	read pair: (jecs.Entity, jecs.Component) -> jecs.Id,
+	read IsA: jecs.Entity,
+	read DontFragment: jecs.Entity,
+}
+
+local function run(lib: Library, label: string)
 	TITLE(testkit.color.white_underline(string.format("[%s] IsA inheritance, %d entities", label, N)))
 
-	local world = lib.world()
+	local world = lib.world() :: jecs.World
 	local Base = world:component()
 	local Derived = world:component()
 	world:add(Derived, lib.pair(lib.IsA, Base))
@@ -27,7 +35,7 @@ local function run(lib, label: string)
 
 	local half = N // 2
 
-	local entities = table.create(N)
+	local entities = table.create(N) :: { jecs.Entity }
 	for i = 1, N do
 		local e = world:entity()
 		world:set(e, Derived, i)

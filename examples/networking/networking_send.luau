@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 local Players = require("@game/Players")
 local remotes = require("./remotes")
 local jecs = require("@jecs")
@@ -10,6 +11,16 @@ local components: { [string]: jecs.Id } = {}
 local ct = components
 
 local function networking_send(world: jecs.World)
+	local function make_entry(component: jecs.Id, set: { jecs.Entity }?, values: { any }?, removed: { jecs.Entity }?): ty.entry
+		if jecs.IS_PAIR(component) then
+			return {
+				set = set, values = values, removed = removed, pair = true,
+				relation = jecs.pair_first(world, component), target = jecs.pair_second(world, component),
+			}
+		end
+		return { set = set, values = values, removed = removed, pair = nil }
+	end
+
     local storages = {} :: { [jecs.Entity]: {[jecs.Entity]: any }}
     local networked_components = {}
     local networked_pairs = {}
@@ -134,19 +145,12 @@ local function networking_send(world: jecs.World)
 						set_n += entities_len
 					end
 
-					local set = table.move(set_ids_lazy, 1, set_n, 1, table.create(set_n))
+					local set = table.move(set_ids_lazy, 1, set_n, 1, table.create(set_n) :: { jecs.Entity })
 
-					local map = {
-	                    set = if set_n > 0 then set else nil,
-	                    values = if set_n > 0 then set_values else nil,
-	                }
-
-					if jecs.IS_PAIR(component) then
-						map.relation = jecs.pair_first(world, component)
-						map.target = jecs.pair_second(world, component)
-						map.pair = true
-					end
-				   	snapshot_lazy[tostring(component)] = map
+					snapshot_lazy[tostring(component)] = make_entry(
+						component, if set_n > 0 then set else nil, if set_n > 0 then set_values else nil,
+						nil
+					)
 				end
 			end
 
@@ -201,19 +205,10 @@ local function networking_send(world: jecs.World)
 				-- 	ser_id = tostring(component)
 				-- end
 
-				local map = {
-                    set = if set_n > 0 then set else nil,
-                    values = if set_n > 0 then set_values else nil,
-                    removed = if removed_n > 0 then removed else nil,
-                }
-
-				if jecs.IS_PAIR(component) then
-					map.relation = jecs.pair_first(world, component)
-					map.target = jecs.pair_second(world, component)
-					map.pair = true
-				end
-
-				snapshot[tostring(component)] = map
+				snapshot[tostring(component)] = make_entry(
+					component, if set_n > 0 then set else nil, if set_n > 0 then set_values else nil,
+					if removed_n > 0 then removed else nil
+				)
 	        end
         end
         if next(snapshot) ~= nil then

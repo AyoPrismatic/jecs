@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 --[[
 	Wildcards let you query relationships without specifying the exact target or
 	relationship. jecs.Wildcard matches any entity in that slot.

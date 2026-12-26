@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 --[[
 	It all has to start somewhere. A world stores entities and their components,
 	and manages them. This tour will reference it for every operation.

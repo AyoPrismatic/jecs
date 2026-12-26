@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 --[[
 	Queries are allowed to freely mix what kind of terms you want to use, whether
 	they are fragmenting or not. But the performance can vary depending on which

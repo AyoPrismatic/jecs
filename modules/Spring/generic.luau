@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 local cframe = require("./cframe")
 local color3 = require("./color3")
 local number = require("./number")

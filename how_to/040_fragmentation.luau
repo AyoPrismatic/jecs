@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 --[[
 	Fragmentation is a property of archetype-based ECS implementations where entities
 	are spread out over more archetypes as the number of different component combinations

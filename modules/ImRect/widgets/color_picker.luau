@@ -1,7 +1,5 @@
---!native
---!optimize 2
 --!strict
-
+--!optimize 2
 local AssetService = game:GetService("AssetService")
 
 local ImRect    = require("../module")

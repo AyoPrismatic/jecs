@@ -1,7 +1,5 @@
---!native
---!optimize 2
 --!strict
-
+--!optimize 2
 export type Spring = {
 	type: "Vector3",
 	d: number,
@@ -24,6 +22,7 @@ local function create(d: number, f: number, origo: Vector3, goal: Vector3): Spri
 	}
 end
 
+@native
 local function step(spring: Spring, dt: number): Vector3
 	local f = spring.f
 	local d = spring.d
@@ -107,7 +106,7 @@ local function step(spring: Spring, dt: number): Vector3
 	end
 
 	spring.p = (p :: any) :: Vector3
-	spring.v = (v :: any) :: Vector3
+	spring.v = v
 	return (p :: any) :: Vector3
 end
 

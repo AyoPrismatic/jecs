@@ -1,27 +1,29 @@
+--!strict
+--!optimize 2
 local jecs = require("@jecs")
 local world = jecs.world()
 
-local Position = world:component()
-local Velocity = world:component()
-local Name = world:component()
+type Point = { X: number, Y: number, Z: number }
+local Position = world:component() :: jecs.Entity<Point>
+local Velocity = world:component() :: jecs.Entity<Point>
+local Name = world:component() :: jecs.Entity<string>
 
-local Vector3
+local Vector3 = {}
 do
-	Vector3 = {}
 	Vector3.__index = Vector3
 
-	function Vector3.new(x, y, z)
+	function Vector3.new(x: number?, y: number?, z: number?)
 		x = x or 0
 		y = y or 0
 		z = z or 0
 		return setmetatable({ X = x, Y = y, Z = z }, Vector3)
 	end
 
-	function Vector3.__add(left, right)
+	function Vector3.__add(left: Point, right: Point)
 		return Vector3.new(left.X + right.X, left.Y + right.Y, left.Z + right.Z)
 	end
 
-	function Vector3.__mul(left, right)
+	function Vector3.__mul(left: Point, right: Point | number)
 		if typeof(right) == "number" then
 			return Vector3.new(left.X * right, left.Y * right, left.Z * right)
 		end

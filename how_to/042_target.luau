@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 --[[
 	world:target(entity, relation, index?) returns the target of a relationship
 	on an entity. The index is 0-based. If no target exists at that index, it

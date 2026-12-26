@@ -1,3 +1,5 @@
+--!strict
+--!optimize 2
 -- Using world:target is the recommended way to grab the target in a wildcard
 -- query. However the random access can add up in very hot paths. Accessing its
 -- column can drastically improve performance, especially when there are
