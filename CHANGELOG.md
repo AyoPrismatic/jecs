@@ -1,8 +1,13 @@
 # Changelog
 
-## Unreleased
+## 2.0.1
+
+Changes since the previous Wally release, 1.0.1.
 
 ### Performance (ayoprismatic fork)
+- Use strict Luau with optimization level 2 and select native compilation per function.
+- Read only the first nine component IDs when selecting an iterator and preallocate the remaining columns for wide queries.
+- Drain queued signal arguments in FIFO order without shifting the remaining events. Preserve trailing nil values.
 - Worlds that never use `DontFragment` or `IsA` skip their checks in `get`, `has`, `add`, `set`, queries, record and archetype creation.
 
 ### Added
@@ -13,8 +18,10 @@
 
 ### Removed
 - `World:targets`. Use `world:target(entity, relation, index)` with an increasing index instead.
+- Removed the internal `jecs.entity_move` helper.
 
 ### Fixed (ayoprismatic fork)
+- Updated Luau types for query overrides, component records, entity IDs and hook arguments.
 - `world:delete` keeps an id reserved until its relationship cleanup finishes. Deleting an entity again from an `OnRemove` hook no longer lets its index be reused mid-cleanup, which could delete the children of an unrelated new entity.
 - Self-referencing pairs and tags reach `OnRemove` with `delete = true`.
 - `archetype_destroy` no longer leaves the destroyed archetype's id in component records' `cache`, so worlds that repeatedly create and reclaim empty archetypes do not grow unboundedly. Edge tables and dead `wildcard_pairs` records are released too.

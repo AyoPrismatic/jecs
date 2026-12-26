@@ -1,9 +1,9 @@
 > **AI-improved fork.** This is `ayoprismatic/jecs`, a fork of [Jecs](https://github.com/Ukendio/jecs) by Ukendio.
-> Its changes were made with AI assistance (Claude) and checked against the upstream test suite and an extra contract/fuzz suite (`test/spec.luau`).
+> Its changes were made with AI assistance (Claude and Codex) and checked against the upstream test suite and an extra contract/fuzz suite (`test/spec.luau`).
 > It is not affiliated with or endorsed by the upstream author. For the original package, use `ukendio/jecs` on Wally.
 >
 > ```toml
-> Jecs = "ayoprismatic/jecs@^2.0.0"
+> Jecs = "ayoprismatic/jecs@^2.0.1"
 > ```
 
 Just a stupidly fast Entity Component System
